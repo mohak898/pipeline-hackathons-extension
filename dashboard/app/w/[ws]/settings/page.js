@@ -6,6 +6,7 @@ import { useOrigin } from '@/lib/client/hooks';
 import { useWorkspace, forgetWorkspace } from '@/lib/client/workspace';
 import { CopyButton, Field, Icon, TimeAgo } from '@/components/ui';
 import { exportPanicKit } from '@/lib/client/export';
+import { PlanCard, ProBadge } from '@/components/FoundingTeams';
 
 export default function SettingsPage() {
   const { snap, isLead, me } = useWorkspace();
@@ -15,6 +16,7 @@ export default function SettingsPage() {
         <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
         <p className="text-muted text-[13px]">{isLead ? 'Workspace settings and your integrations.' : 'Your integrations. Workspace settings are managed by the team lead.'}</p>
       </div>
+      <PlanCard />
       {isLead && <General />}
       <Extension />
       <Calendar />
@@ -26,12 +28,14 @@ export default function SettingsPage() {
   );
 }
 
-function Card({ id, title, desc, children }) {
+function Card({ id, title, desc, children, pro = false }) {
+  const { snap } = useWorkspace();
+  const locked = pro && !snap.workspace.plan?.isPro;
   return (
     <section id={id} className="card p-5 scroll-mt-6">
-      <p className="font-semibold">{title}</p>
+      <p className="font-semibold">{title}{pro && <ProBadge />}</p>
       {desc && <p className="text-muted text-[13px] mt-0.5 mb-4">{desc}</p>}
-      {children}
+      {locked ? <p className="text-[13px] rounded-[10px] bg-surface-2 p-3">Included in Pro. Your trial has ended. <a className="text-accent underline" href={`/w/${snap.workspace.id}`}>Join Founding Teams</a> to unlock it.</p> : children}
     </section>
   );
 }
@@ -55,7 +59,7 @@ function Extension() {
   return (
     <Card id="extension" title="Chrome extension" desc="Install the extension on any laptop (usually the lead’s) and connect it here. Hackathon pages it sees land in the Inbox — deduplicated — for the whole team.">
       <ol className="text-[13px] text-muted list-decimal pl-5 mb-4 flex flex-col gap-1">
-        <li>Load the extension (chrome://extensions → Developer mode → Load unpacked → repo folder).</li>
+        <li>Get it from <a className="text-accent underline" href="/download">the download page</a> (2-minute install).</li>
         <li>Click “Create connection code”, then paste it into the extension’s Settings tab.</li>
       </ol>
       <button className="btn btn-primary" onClick={async () => {
@@ -90,7 +94,7 @@ function Calendar() {
   const feed = `${origin}/api/cal/${wsId}/${snap.workspace.calendarKey}.ics`;
   const webcal = feed.replace(/^https?:/, 'webcal:');
   return (
-    <Card id="calendar" title="Calendar feed" desc="Subscribe once and every deadline (with 24h + 2h alerts) shows up on your phone’s calendar — works for everyone, no extension needed.">
+    <Card id="calendar" pro title="Calendar feed" desc="Subscribe once and every deadline (with 24h + 2h alerts) shows up on your phone’s calendar — works for everyone, no extension needed.">
       <div className="flex flex-wrap gap-2">
         <input readOnly className="input flex-1 min-w-[220px] mono text-[11.5px]" value={feed} onFocus={(e) => e.target.select()} />
         <CopyButton text={feed} label="Copy URL" className="btn" />
@@ -108,7 +112,7 @@ function Reminders() {
   const [hook, setHook] = useState(s.webhookUrl || '');
   const [offsets, setOffsets] = useState((s.reminderOffsets || [72, 24, 3]).join(', '));
   return (
-    <Card id="reminders" title="Team reminders (Discord / Slack)" desc="Posts deadline reminders to your team channel — and names who still hasn’t registered.">
+    <Card id="reminders" pro title="Team reminders (Discord / Slack)" desc="Posts deadline reminders to your team channel — and names who still hasn’t registered.">
       <form className="flex flex-col gap-3" onSubmit={async (e) => {
         e.preventDefault();
         await api('PATCH', 'workspace', { settings: { webhookUrl: hook.trim() || null, reminderOffsets: offsets.split(',').map((x) => Number(x.trim())).filter(Boolean) } });
@@ -133,7 +137,7 @@ function PublicShare() {
   const origin = useOrigin();
   const token = snap.workspace.publicToken;
   return (
-    <Card title="Public read-only timeline" desc="A link anyone can open (mentors, friends) showing shortlisted hackathons and deadlines. No chat, ideas or team data.">
+    <Card pro title="Public read-only timeline" desc="A link anyone can open (mentors, friends) showing shortlisted hackathons and deadlines. No chat, ideas or team data.">
       {token ? (
         <div className="flex flex-wrap gap-2">
           <input readOnly className="input flex-1 min-w-[220px] mono text-[11.5px]" value={`${origin}/share/${token}`} />

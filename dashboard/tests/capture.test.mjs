@@ -58,7 +58,7 @@ test('reminders really POST to the webhook (end to end)', async () => {
   await new Promise((r) => server.listen(0, r));
   const hook = `http://127.0.0.1:${server.address().port}/hook`;
   const db = getDb();
-  const ws = { id: 'wsR', name: 'R', settings: { webhookUrl: hook, reminderOffsets: [24] } };
+  const ws = { id: 'wsR', name: 'R', plan: 'pro', settings: { webhookUrl: hook, reminderOffsets: [24] } };
   await db.put('workspaces', ws);
   await db.put('members', { id: 'm1', workspaceId: 'wsR', name: 'Asha' });
   await db.put('hackathons', { id: 'h1', workspaceId: 'wsR', name: 'HackX', stage: 'shortlisted', registrationDeadline: new Date(Date.now() + 5 * 3600e3).toISOString(), registrations: {} });

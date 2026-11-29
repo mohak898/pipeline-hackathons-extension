@@ -18,6 +18,7 @@ export default function AdminPage() {
   const [token, setToken] = useState('');
   const [authed, setAuthed] = useState(false);
   const [rows, setRows] = useState([]);
+  const [teams, setTeams] = useState([]);
   const [rules, setRules] = useState(null);
   const [draft, setDraft] = useState('');
   const [msg, setMsg] = useState('');
@@ -36,8 +37,8 @@ export default function AdminPage() {
   const load = useCallback(async (tok = token) => {
     setErr('');
     try {
-      const [h, r] = await Promise.all([call('GET', 'health?days=14', null, tok), call('GET', 'rules', null, tok)]);
-      setRows(h.rows); setRules(r);
+      const [h, r, t] = await Promise.all([call('GET', 'health?days=14', null, tok), call('GET', 'rules', null, tok), call('GET', 'workspaces', null, tok)]);
+      setRows(h.rows); setRules(r); setTeams(t.workspaces);
       setDraft(JSON.stringify({ platforms: r.platforms }, null, 2));
       setAuthed(true);
       try { sessionStorage.setItem('hpt_admin', tok); } catch { /* ignore */ }
@@ -73,6 +74,11 @@ export default function AdminPage() {
         </form>
       </main>
     );
+  }
+
+  async function setPlan(id, body) {
+    setErr('');
+    try { await call('PATCH', `workspaces/${id}`, body); await load(); } catch (e) { setErr(e.message); }
   }
 
   const byPlatform = ['devfolio', 'devpost', 'unstop'].map((p) => {
@@ -129,6 +135,8 @@ export default function AdminPage() {
         </p>
       </section>
 
+      <TeamsSection teams={teams} setPlan={setPlan} />
+
       <section className="card p-5 flex flex-col gap-3">
         <div>
           <p className="font-semibold">Field mappings <span className="badge ml-1">v{rules?.version || 0}</span></p>
@@ -147,5 +155,59 @@ export default function AdminPage() {
         {err && <p className="text-danger text-[13px]" role="alert">{err}</p>}
       </section>
     </main>
+  );
+}
+
+function TeamsSection({ teams, setPlan }) {
+  const signups = teams.filter((t) => t.waitlist);
+  const prices = signups.map((t) => Number(t.waitlist.price));
+  const wouldPay = prices.filter((p) => p >= 99).length;
+  const activeWeek = teams.filter((t) => t.actionsThisWeek > 0).length;
+  const paid = teams.filter((t) => t.plan.id === 'pro' || t.plan.id === 'founding').length;
+  return (
+    <section className="flex flex-col gap-3">
+      <p className="section-title">Teams & demand</p>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {[['Workspaces', teams.length], ['Active this week', activeWeek], ['Founding signups', signups.length], ['Would pay ₹99+', wouldPay]].map(([l, n]) => (
+          <div key={l} className="card p-4"><p className="mono text-2xl font-bold">{n}</p><p className="text-[12px] text-muted">{l}</p></div>
+        ))}
+      </div>
+      <p className="text-[12px] text-faint">Paid / founding: {paid}. Grant a plan after a team pays you (e.g. by UPI). It takes effect immediately.</p>
+      {teams.length === 0 ? <p className="text-muted text-[13px]">No workspaces yet.</p> : (
+        <div className="card scroll-x">
+          <table className="w-full text-[12.5px]">
+            <thead><tr className="text-left text-muted">{['Team', 'Plan', 'Members', 'Active', 'Actions (7d)', 'Last active', 'Waitlist', 'Set plan'].map((h) => <th key={h} className="p-2.5 font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
+            <tbody>
+              {teams.map((t) => (
+                <tr key={t.id} className="border-t border-line align-top">
+                  <td className="p-2.5"><p className="font-medium">{t.name}</p><p className="text-faint mono text-[11px]">{t.id}</p></td>
+                  <td className="p-2.5 whitespace-nowrap"><span className={`badge ${t.plan.isPro ? 'badge-violet' : ''}`}>{t.plan.label}</span>{t.plan.id === 'trial' && <span className="text-faint"> {t.plan.daysLeft}d</span>}</td>
+                  <td className="p-2.5 mono">{t.members}</td>
+                  <td className="p-2.5 mono">{t.active}/{t.hackathons}</td>
+                  <td className="p-2.5 mono">{t.actionsThisWeek}</td>
+                  <td className="p-2.5 whitespace-nowrap">{t.lastActivityAt ? new Date(t.lastActivityAt).toLocaleDateString() : '—'}</td>
+                  <td className="p-2.5 max-w-[260px]">{t.waitlist ? (
+                    <>
+                      <p><b>₹{t.waitlist.price}</b>/mo · {t.waitlist.teamSize} ppl{t.waitlist.perSemester ? ` · ${t.waitlist.perSemester}/sem` : ''}</p>
+                      {t.waitlist.college && <p className="text-muted">{t.waitlist.college}</p>}
+                      {t.waitlist.wants?.length > 0 && <p className="text-muted">{t.waitlist.wants.join(', ')}</p>}
+                      {t.waitlist.note && <p className="text-faint italic">“{t.waitlist.note}”</p>}
+                    </>
+                  ) : <span className="text-faint">—</span>}</td>
+                  <td className="p-2.5">
+                    <div className="flex flex-col gap-1.5">
+                      <select className="input h-8 w-auto" value={t.storedPlan || 'trial'} onChange={(e) => setPlan(t.id, { plan: e.target.value })} aria-label={`Plan for ${t.name}`}>
+                        <option value="trial">Trial</option><option value="free">Free</option><option value="pro">Pro</option><option value="founding">Founding</option>
+                      </select>
+                      <button className="btn btn-sm" onClick={() => setPlan(t.id, { extendTrialDays: 7 })}>+7 days trial</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }

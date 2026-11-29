@@ -8,6 +8,7 @@ import { useWorkspace } from '@/lib/client/workspace';
 import { Avatar, Countdown, Empty, Field, Icon, Modal, RichText, StageBadge, TimeAgo, UrgencyBadge } from '@/components/ui';
 import { STAGES, upcomingDeadlines } from '@/lib/shared/model';
 import { fmtDate, fromLocalInput } from '@/lib/client/format';
+import { FoundingTeamsCard, TrialNotice } from '@/components/FoundingTeams';
 
 export default function HomePage() {
   const { snap, me, isLead } = useWorkspace();
@@ -24,11 +25,13 @@ export default function HomePage() {
         <NotifyToggle />
       </div>
 
+      <TrialNotice />
       {(welcome || snap.members.length < 2 || snap.hackathons.length === 0) && <Onboarding />}
 
       <div className="grid lg:grid-cols-[1.35fr_1fr] gap-6 items-start">
         <div className="flex flex-col gap-6 min-w-0">
           <ActionCenter />
+          <FoundingTeamsCard />
           <Announcements />
           <section>
             <div className="flex items-center justify-between mb-3">

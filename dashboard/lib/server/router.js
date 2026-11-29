@@ -7,6 +7,7 @@ import { HttpError } from './service.js';
 import { getDb } from './db.js';
 import { runReminders, buildIcs, sendWebhook } from './notify.js';
 import { unfurl } from './unfurl.js';
+import { effectivePlan } from '../shared/plan.js';
 import { assertAdmin, getExtRules, healthReport, recordHealth, setExtRules } from './capture.js';
 
 const COOKIE_PREFIX = 'hpt_';
@@ -78,6 +79,7 @@ async function route(req, seg) {
     const ws = await svc.getWorkspace(b);
     const key = c.replace(/\.ics$/, '');
     if (!svc.safeEqual(ws.calendarKey, key)) return json({ error: 'Invalid calendar link' }, 403);
+    if (!effectivePlan(ws).isPro) return json({ error: 'Calendar sync is a Pro feature' }, 402);
     const hacks = await getDb().find('hackathons', { workspaceId: ws.id });
     return new Response(buildIcs(ws, hacks, baseUrl(req)), {
       headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': `inline; filename="${ws.id}.ics"` },
@@ -96,6 +98,8 @@ async function route(req, seg) {
     if (b === 'health' && m === 'GET') return json({ rows: await healthReport(Number(url.searchParams.get('days')) || 14) });
     if (b === 'rules' && m === 'GET') return json(await getExtRules());
     if (b === 'rules' && m === 'PUT') return json(await setExtRules(await body(req)));
+    if (b === 'workspaces' && !c && m === 'GET') return json({ workspaces: await svc.adminWorkspaces() });
+    if (b === 'workspaces' && c && m === 'PATCH') return json(await svc.adminSetPlan(c, await body(req)));
     return json({ error: 'Unknown endpoint' }, 404);
   }
 
@@ -147,6 +151,9 @@ async function route(req, seg) {
           await svc.deleteWorkspace(ws, me);
           return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(req, ws.id, '') });
         }
+        break;
+      case 'waitlist':
+        if (m === 'POST') return json(await svc.joinWaitlist(ws, me, p), 201);
         break;
       case 'logout': return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(req, ws.id, '') });
       case 'unfurl': return json(await unfurl(url.searchParams.get('url') || ''));

@@ -8,6 +8,7 @@ import { getDb } from './db.js';
 import {
   canonicalKey, detectPlatform, isSameHackathon, mergeHackathon, normalizeUrl, toIso,
 } from '../shared/canonical.js';
+import { effectivePlan, countsTowardLimit, FREE_ACTIVE_HACKATHONS, TRIAL_DAYS, PLAN_IDS } from '../shared/plan.js';
 import {
   STAGE_IDS, PROJECT_STATUSES, TASK_STATUSES, IDEA_STATUSES, ROLES, isLead,
 } from '../shared/model.js';
@@ -162,6 +163,7 @@ export async function createWorkspace({ name, leaderName }) {
     id: newId(8), name: wsName, createdAt: now(), rev: `${Date.now()}`,
     inviteCode: newSecret().slice(0, 16), calendarKey: newSecret().slice(0, 24),
     publicToken: null, settings: { webhookUrl: null, reminderOffsets: [72, 24, 3] },
+    plan: 'trial', trialEndsAt: new Date(Date.now() + TRIAL_DAYS * 864e5).toISOString(),
   };
   await db.put('workspaces', ws);
   const member = await addMember(ws, ln, 'leader');
@@ -278,6 +280,7 @@ export async function snapshot(ws, me, sinceRev) {
   if (sinceRev && sinceRev === ws.rev) return { unchanged: true, rev: ws.rev };
   const db = getDb();
   const q = { workspaceId: ws.id };
+  const waitlist = await db.get('waitlist', ws.id);
   const [members, hackathons, projects, tasks, ideas, messages, announcements, activity, devices] = await Promise.all([
     db.find('members', q), db.find('hackathons', q), db.find('projects', q), db.find('tasks', q),
     db.find('ideas', q), db.find('messages', q), db.find('announcements', q), db.find('activity', q),
@@ -292,6 +295,8 @@ export async function snapshot(ws, me, sinceRev) {
       id: ws.id, name: ws.name, createdAt: ws.createdAt, leaderId: ws.leaderId,
       calendarKey: ws.calendarKey,
       publicToken: ws.publicToken || null,
+      plan: effectivePlan(ws),
+      waitlist: waitlist ? { joinedAt: waitlist.createdAt, by: waitlist.memberId, price: waitlist.price } : null,
       inviteCode: lead ? ws.inviteCode : null,
       settings: lead ? ws.settings : { reminderOffsets: ws.settings?.reminderOffsets, webhookConfigured: !!ws.settings?.webhookUrl },
     },
@@ -320,6 +325,18 @@ async function findDuplicate(wsId, candidate) {
     || isSameHackathon(h, candidate)) || null;
 }
 
+const upgrade = (what) => new HttpError(402, `${what} is a Pro feature. Join Founding Teams on the Home page to keep it.`);
+
+/** Free plan: at most FREE_ACTIVE_HACKATHONS shortlisted/registered/building at once. */
+async function assertActiveRoom(ws, exceptId = null) {
+  if (effectivePlan(ws).isPro) return;
+  const all = await getDb().find('hackathons', { workspaceId: ws.id });
+  const active = all.filter((h) => h.id !== exceptId && countsTowardLimit(h)).length;
+  if (active >= FREE_ACTIVE_HACKATHONS) {
+    throw new HttpError(402, `Free plan: ${FREE_ACTIVE_HACKATHONS} active hackathons at a time. Archive or finish one, or join Founding Teams for unlimited.`);
+  }
+}
+
 /**
  * Create OR merge. Used by the dashboard ("Add hackathon") and the extension
  * (auto capture) so that both paths share one dedup rule.
@@ -337,6 +354,13 @@ export async function upsertHackathon(ws, me, body, { source = 'manual', registe
   const db = getDb();
   const dup = await findDuplicate(ws.id, candidate);
   let h; let created = false;
+  const willBeActive = (stage, archived) => !archived && ['shortlisted', 'registered', 'building'].includes(stage);
+  if (dup && !countsTowardLimit(dup) && f.stage && STAGE_IDS.indexOf(f.stage) > STAGE_IDS.indexOf(dup.stage) && willBeActive(f.stage, dup.archived)) {
+    await assertActiveRoom(ws, dup.id);
+  }
+  if (!dup && willBeActive(f.stage || (source === 'extension' ? 'discovered' : 'shortlisted'), false)) {
+    await assertActiveRoom(ws);
+  }
   if (dup) {
     h = mergeHackathon(dup, { ...candidate, stage: undefined, extIds: undefined });
     h.extIds = [...new Set([...(dup.extIds || []), ...candidate.extIds])].slice(0, 10);
@@ -368,6 +392,9 @@ export async function updateHackathon(ws, me, id, body) {
   const h = await loadIn('hackathons', ws, id);
   const { extId: _ignored, ...f } = hackathonFields(body);
   if (f.url) { f.url = normalizeUrl(f.url); f.key = canonicalKey(f.url); f.platform = f.platform || detectPlatform(f.url); }
+  const nextStage = f.stage || h.stage;
+  const nextArchived = f.archived ?? h.archived;
+  if (!countsTowardLimit(h) && countsTowardLimit({ stage: nextStage, archived: nextArchived })) await assertActiveRoom(ws, h.id);
   const edited = new Set(h.userEdited || []);
   for (const k of USER_EDITABLE_TRACKED) if (k in f) edited.add(k);
   const next = await getDb().patch('hackathons', id, { ...f, userEdited: [...edited], updatedAt: now() });
@@ -547,6 +574,7 @@ export async function updateWorkspace(ws, me, body) {
       if (w && !/^https:\/\/(discord(app)?\.com\/api\/webhooks\/|hooks\.slack\.com\/)/.test(w)) {
         throw bad('Webhook must be a Discord or Slack incoming-webhook URL');
       }
+      if (w && !effectivePlan(ws).isPro) throw upgrade('Discord / Slack reminders');
       s.webhookUrl = w || null;
     }
     if (Array.isArray(body.settings.reminderOffsets)) {
@@ -556,6 +584,7 @@ export async function updateWorkspace(ws, me, body) {
   }
   if (body.regenerateInvite) patch.inviteCode = newSecret().slice(0, 16);
   if (body.regenerateCalendar) patch.calendarKey = newSecret().slice(0, 24);
+  if (body.publicShare === true && !effectivePlan(ws).isPro) throw upgrade('The public timeline');
   if (body.publicShare === true) patch.publicToken = ws.publicToken || newSecret().slice(0, 16);
   if (body.publicShare === false) patch.publicToken = null;
   const next = await getDb().patch('workspaces', ws.id, patch);
@@ -597,7 +626,7 @@ export async function revokeDevice(ws, me, id) {
 export async function publicTimeline(token) {
   const all = await getDb().find('workspaces', { publicToken: token });
   const ws = all[0];
-  if (!token || !ws) throw notFound('This share link is invalid or was turned off');
+  if (!token || !ws || !effectivePlan(ws).isPro) throw notFound('This share link is invalid or was turned off');
   const hacks = await getDb().find('hackathons', { workspaceId: ws.id });
   return {
     name: ws.name,
@@ -608,4 +637,73 @@ export async function publicTimeline(token) {
       mode: h.mode || null, location: h.location || null,
     })),
   };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Founding Teams waitlist                                            */
+/* ------------------------------------------------------------------ */
+const PRICES = ['0', '99', '199', '499', '999'];
+export async function joinWaitlist(ws, me, body) {
+  const price = PRICES.includes(String(body.price)) ? String(body.price) : null;
+  if (price == null) throw bad('Pick what your team would pay per month');
+  const doc = {
+    id: ws.id, workspaceId: ws.id, memberId: me.id, memberName: me.name,
+    price,
+    teamSize: Math.max(1, Math.min(50, Number(body.teamSize) || 1)),
+    perSemester: optStr(body.perSemester, 20),
+    college: optStr(body.college, 120),
+    wants: strList(body.wants, 10, 60) || [],
+    note: optStr(body.note, 1000),
+    createdAt: (await getDb().get('waitlist', ws.id))?.createdAt || now(),
+    updatedAt: now(),
+  };
+  await getDb().put('waitlist', doc);
+  await log(ws, me, 'waitlist', { type: 'workspace', id: ws.id }, 'joined the Founding Teams waitlist');
+  await touch(ws.id);
+  return doc;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Owner tools (called from /admin)                                   */
+/* ------------------------------------------------------------------ */
+export async function adminWorkspaces() {
+  const db = getDb();
+  const [wss, members, hacks, acts, wl] = await Promise.all([
+    db.find('workspaces', {}), db.find('members', {}), db.find('hackathons', {}), db.find('activity', {}), db.find('waitlist', {}),
+  ]);
+  const by = (list) => list.reduce((m, x) => { (m[x.workspaceId] ||= []).push(x); return m; }, {});
+  const M = by(members.filter((x) => !x.removed)); const H = by(hacks); const A = by(acts);
+  const W = Object.fromEntries(wl.map((x) => [x.workspaceId, x]));
+  return wss.map((ws) => {
+    const a = (A[ws.id] || []).map((x) => x.createdAt).sort();
+    const week = Date.now() - 7 * 864e5;
+    return {
+      id: ws.id, name: ws.name, createdAt: ws.createdAt, plan: effectivePlan(ws), storedPlan: ws.plan || null,
+      members: (M[ws.id] || []).length,
+      hackathons: (H[ws.id] || []).length,
+      active: (H[ws.id] || []).filter(countsTowardLimit).length,
+      actionsThisWeek: (A[ws.id] || []).filter((x) => new Date(x.createdAt).getTime() > week).length,
+      lastActivityAt: a[a.length - 1] || null,
+      waitlist: W[ws.id] || null,
+    };
+  }).sort((x, y) => String(y.lastActivityAt || '').localeCompare(String(x.lastActivityAt || '')));
+}
+
+export async function adminSetPlan(wsId, body) {
+  const ws = await getWorkspace(wsId);
+  const patch = {};
+  if (body.plan != null) {
+    if (!PLAN_IDS.includes(body.plan)) throw bad(`plan must be one of ${PLAN_IDS.join(', ')}`);
+    patch.plan = body.plan;
+  }
+  if (body.extendTrialDays != null) {
+    const d = Number(body.extendTrialDays);
+    if (!(d > 0 && d <= 90)) throw bad('extendTrialDays must be 1-90');
+    const base = Math.max(Date.now(), new Date(ws.trialEndsAt || ws.createdAt).getTime());
+    patch.trialEndsAt = new Date(base + d * 864e5).toISOString();
+    patch.plan = 'trial';
+  }
+  await getDb().patch('workspaces', ws.id, patch);
+  await touch(ws.id);
+  return effectivePlan({ ...ws, ...patch });
 }

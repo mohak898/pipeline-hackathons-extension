@@ -4,6 +4,7 @@
  * every 15–60 min (vercel.json, GitHub Actions, or any cron hitting the URL).
  */
 import { getDb } from './db.js';
+import { effectivePlan } from '../shared/plan.js';
 import { dueReminders, hackathonDeadlines, REMINDER_OFFSETS_H } from '../shared/model.js';
 
 export async function sendWebhook(webhookUrl, text) {
@@ -19,7 +20,7 @@ export async function runReminders(nowMs = Date.now()) {
   const report = [];
   for (const ws of workspaces) {
     const hook = ws.settings?.webhookUrl;
-    if (!hook) continue;
+    if (!hook || !effectivePlan(ws).isPro) continue;
     const [hackathons, members, sentDocs] = await Promise.all([
       db.find('hackathons', { workspaceId: ws.id }),
       db.find('members', { workspaceId: ws.id }),

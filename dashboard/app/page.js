@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { Field, Icon } from '@/components/ui';
 import { rememberWorkspace, rememberedWorkspaces } from '@/lib/client/workspace';
 
-const EXTENSION_LINK = process.env.NEXT_PUBLIC_EXTENSION_LINK || 'https://github.com/mohak898/pipeline-hackathons-extension#6-install-the-chrome-extension';
+const EXTENSION_LINK = process.env.NEXT_PUBLIC_EXTENSION_LINK || '/download';
 
 const FEATURES = [
   ['trophy', 'One pipeline, zero duplicates', 'Every hackathon from Devfolio, Devpost, Unstop or any custom website lands in one board — merged by canonical URL and name + date.'],
@@ -60,7 +60,7 @@ export default function Home() {
             <img src="/icons/icon-48.png" alt="" width={26} height={26} className="rounded-md" />
             Pipeline
           </Link>
-          <a href={EXTENSION_LINK} className="btn btn-sm" target="_blank" rel="noopener noreferrer"><Icon name="puzzle" size={14} />Get the extension</a>
+          <a href={EXTENSION_LINK} className="btn btn-sm"><Icon name="puzzle" size={14} />Get the extension</a>
         </div>
       </nav>
 

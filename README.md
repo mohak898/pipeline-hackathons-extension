@@ -263,6 +263,24 @@ A team must never lose its plan mid-hackathon because the server or network is d
 - **Outside the product:** calendar feed (deadlines on phones), Discord/Slack reminders, and code always lives in GitHub. Projects only link to it.
 - **Still to do:** nightly server backups to object storage, an uptime monitor/status page, auto-commit of `HACKATHON.md` to the team's repo.
 
+## 10d. Launch kit: download, plans, Founding Teams
+
+**Extension download (no Web Store needed).** `npm run build:extension` (also run automatically before `npm run build`) bundles and minifies the extension into `dashboard/public/downloads/pipeline-extension.zip` plus `extension.json`. Only extension files are included, never the dashboard. The public page **`/download`** has the button, a 4-step install guide and an FAQ. The landing page's "Get the extension" points there (override with `NEXT_PUBLIC_EXTENSION_LINK` once it's on the Web Store). If the host only checks out `dashboard/`, the build keeps the committed zip, so **commit the zip after changing the extension**.
+
+**Plans** (`lib/shared/plan.js`, enforced in `lib/server/service.js`):
+
+| Plan | What it is |
+|---|---|
+| `trial` | Every new workspace: full Pro for 14 days (a "reverse trial"). Workspaces created before plans existed get a trial counted from their creation date. |
+| `free` | After the trial: unlimited members and every core feature, **max 3 active hackathons** (shortlisted/registered/building; Inbox, Submitted, Done and archived don't count). |
+| `pro` / `founding` | Everything: unlimited active hackathons, Discord/Slack reminders, calendar feed, public timeline. |
+
+Pro-only calls answer **402** with a friendly message, and the UI shows Pro badges with a link to Founding Teams.
+
+**No payment provider yet.** When a team pays you (e.g. via UPI), open **`/admin` → Teams & demand** and set their plan to *Pro* or *Founding*, or give them **+7 days trial**. It takes effect immediately.
+
+**Founding Teams waitlist.** A card on Home asks what the team would pay (₹0/99/199/499/999+), team size, hackathons per semester, college and wanted features (`POST /api/w/:ws/waitlist`). `/admin` shows signups next to each workspace's real activity (members, active hackathons, actions in the last 7 days), so you can judge demand by usage rather than form answers alone.
+
 ## 11. Roles & permissions
 
 | Action | Member | Co-lead (admin) | Leader |
@@ -321,6 +339,8 @@ All endpoints live under `/api`. JSON in, JSON out.
 | `GET /ext/ping` · `GET /ext/hackathons` · `POST /ext/hackathons {items[]}` | Bearer device token | Extension sync (CORS open). Items may carry `extId` (platform id) |
 | `GET /ext/rules` · `POST /ext/health {events[]}` | Bearer device token | Field-mapping overrides · anonymous capture-health events |
 | `GET /admin/health?days=14` · `GET/PUT /admin/rules` | Bearer `ADMIN_TOKEN` | Owner console data |
+| `GET /admin/workspaces` · `PATCH /admin/workspaces/:id {plan?, extendTrialDays?}` | Bearer `ADMIN_TOKEN` | Teams, activity, waitlist; set plans |
+| `POST /w/:ws/waitlist {price, teamSize, perSemester?, college?, wants[], note?}` | cookie | Join Founding Teams |
 
 ## 14. Testing
 
