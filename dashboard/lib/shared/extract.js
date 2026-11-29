@@ -13,12 +13,12 @@
  * always lets a human confirm/edit before saving.
  */
 
-import { canonicalKey, detectPlatform, normalizeUrl, toIso } from './canonical.js';
+import { canonicalKey, detectPlatform, nameTokens, normalizeUrl, slugHint, toIso } from './canonical.js';
 
 const EVENT_TYPES = ['Event', 'Hackathon', 'SocialEvent', 'BusinessEvent', 'EducationEvent', 'CourseInstance'];
 
 export function extractHackathon(input) {
-  const { url = '', title = '', metas = {}, jsonLd = [], text = '' } = input || {};
+  const { url = '', title = '', metas = {}, jsonLd = [], text = '', jsonBlobs = [] } = input || {};
   const draft = {
     url: normalizeUrl(url),
     key: canonicalKey(url),
@@ -62,16 +62,36 @@ export function extractHackathon(input) {
 
   // 2. Meta tags / title
   const m = lowerKeys(metas);
-  draft.name = draft.name || clean(m['og:title'] || m['twitter:title']) || cleanTitle(title);
-  draft.description = draft.description || clean(m['og:description'] || m.description)?.slice(0, 500) || null;
+  draft.blocked = isChallengePage(title, text);
+  const embedded = draft.blocked ? null : findEmbeddedHackathon(jsonBlobs, url);
+  if (embedded) {
+    draft.name = draft.name || embedded.name;
+    draft.startTime = draft.startTime || embedded.startTime;
+    draft.endTime = draft.endTime || embedded.endTime;
+    draft.registrationDeadline = draft.registrationDeadline || embedded.registrationDeadline;
+    draft.submissionDeadline = draft.submissionDeadline || embedded.submissionDeadline;
+    draft.confidence.embedded = true;
+  }
+  if (!draft.blocked) {
+    draft.name = draft.name
+      || usableName(m['og:title'] || m['twitter:title'], url)
+      || usableName(title, url);
+  }
+  draft.name = draft.name || nameFromUrl(url);
+  if (!draft.blocked && !draft.description) {
+    const desc = clean(m['og:description'] || m.description)?.slice(0, 500) || null;
+    // Platform pages often carry the platform's own marketing blurb: keep a
+    // description only when it actually mentions this hackathon.
+    draft.description = desc && (draft.platform === 'web' || mentions(desc, draft.name)) ? desc : null;
+  }
   draft.image = draft.image || m['og:image'] || m['twitter:image'] || null;
   draft.startTime = draft.startTime || toIso(m['event:start_time'] || m['startdate']);
   draft.endTime = draft.endTime || toIso(m['event:end_time'] || m['enddate']);
 
   // 3. Keyword-anchored dates in visible text
-  const found = findKeywordDates(text);
-  draft.registrationDeadline = found.registration || null;
-  draft.submissionDeadline = found.submission || null;
+  const found = draft.blocked ? {} : findKeywordDates(text);
+  draft.registrationDeadline = draft.registrationDeadline || found.registration || null;
+  draft.submissionDeadline = draft.submissionDeadline || found.submission || null;
   draft.startTime = draft.startTime || found.start || null;
   draft.endTime = draft.endTime || found.end || null;
   if (!draft.mode) {
@@ -81,6 +101,7 @@ export function extractHackathon(input) {
   }
   draft.confidence.textDates = Object.keys(found).length;
 
+  draft.datesFound = ['startTime', 'endTime', 'registrationDeadline', 'submissionDeadline'].filter((k) => draft[k]).length;
   draft.looksLikeHackathon = /hack(athon|fest|days?)?\b|buildathon|ideathon|datathon|codefest|devfest/i.test(`${draft.name} ${title} ${draft.description || ''} ${text.slice(0, 3000)}`);
   return draft;
 }
@@ -123,11 +144,125 @@ function clean(s) {
   return v || null;
 }
 
-function cleanTitle(t) {
-  const v = clean(t);
+const GENERIC_NAMES = new Set([
+  'devfolio', 'devpost', 'unstop', 'mlh', 'major league hacking', 'hackerearth', 'hack2skill', 'luma', 'dorahacks', 'ethglobal',
+  'home', 'hackathons', 'hackathon', 'events', 'competitions', 'login', 'log in', 'sign in', 'sign up', 'register', 'page not found', '404',
+  'just a moment', 'attention required', 'access denied', 'error', 'loading',
+]);
+const SITE_SUFFIX = /\s+[|·–—-]\s+(devfolio|devpost|unstop|mlh|major league hacking|hackerearth|hack2skill|luma|dorahacks|ethglobal|dare2compete)(\b.*)?$/i;
+
+/** Bot-protection / challenge interstitials (Cloudflare & co). */
+export function isChallengePage(title, text) {
+  const t = String(title || '');
+  if (/just a moment|attention required|checking your browser|verify you are human|access denied|ddos protection|please enable (javascript|cookies)/i.test(t)) return true;
+  const body = String(text || '').slice(0, 3000);
+  return /(checking (if the site connection is secure|your browser)|enable javascript and cookies to continue|verify you are human)/i.test(body);
+}
+
+/** A page/og title made fit for a hackathon name, or null if it's generic. */
+export function usableName(raw, url) {
+  let v = clean(raw);
   if (!v) return null;
-  // "ETHIndia 2026 | Devfolio" → "ETHIndia 2026"
-  return v.split(/\s+[|·–—-]\s+/)[0].trim() || v;
+  v = v.replace(SITE_SUFFIX, '').trim();
+  // "Name | Something" → keep the first part when the rest is a site/tagline
+  const parts = v.split(/\s+[|·]\s+/);
+  if (parts.length > 1) v = parts[0].trim();
+  const n = v.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!n || GENERIC_NAMES.has(n)) return null;
+  const host = (() => { try { return new URL(/^https?:/i.test(url) ? url : `https://${url}`).hostname.replace(/^www\./, '').split('.')[0]; } catch { return ''; } })();
+  if (host && n === host.toLowerCase() && detectPlatform(url) !== 'web') return null;
+  return v.slice(0, 160);
+}
+
+/** Last resort: a readable name from the link itself. */
+export function nameFromUrl(url) {
+  let u;
+  try { u = new URL(/^https?:/i.test(url) ? url : `https://${url}`); } catch { return null; }
+  const host = u.hostname.toLowerCase().replace(/^www\./, '');
+  const parts = u.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p).toLowerCase());
+  let slug = null;
+  const sub = host.match(/^([a-z0-9-]+)\.(devfolio\.co|devpost\.com)$/);
+  if (sub && !['www', 'api', 'org', 'secure', 'help'].includes(sub[1])) slug = sub[1];
+  else if (detectPlatform(url) === 'unstop') slug = parts.find((p) => /-\d{5,}$/.test(p)) || null;
+  else slug = [...parts].reverse().find((p) => !/^(register|registration|apply|prizes|schedule|overview|about|details|index|home|events?|hackathons?)$/.test(p) && !/^\d+$/.test(p)) || null;
+  if (!slug) slug = slugHint(url);
+  if (!slug || /^\d+$/.test(slug)) return null;
+  const words = slug.replace(/-\d{4,}$/, '').replace(/\.[a-z]{2,5}$/, '').split(/[-_.]+/).filter(Boolean);
+  if (!words.length) return null;
+  return words.map((w) => (/^\d+$/.test(w) ? w : w[0].toUpperCase() + w.slice(1))).join(' ').slice(0, 160);
+}
+
+function mentions(text, name) {
+  const toks = nameTokens(name).filter((t) => t.length > 2);
+  if (!toks.length) return false;
+  const low = String(text).toLowerCase();
+  return toks.some((t) => low.includes(t));
+}
+
+/* ---------- data embedded in the HTML by JS frameworks ---------- */
+const E_NAME = ['name', 'title', 'hackathon_name', 'opportunity_title'];
+const E_START = ['starts_at', 'start_date', 'startDate', 'start_time', 'startTime', 'start'];
+const E_END = ['ends_at', 'end_date', 'endDate', 'end_time', 'endTime', 'end'];
+const E_REG = ['reg_ends_at', 'end_regn_dt', 'regn_end_date', 'registration_deadline', 'registrationEndTime', 'application_deadline', 'applications_close_at'];
+const E_SUB = ['submission_deadline', 'submissions_close_at', 'submission_end_date'];
+const E_NEST = ['hackathon_setting', 'settings', 'regnRequirements', 'regn_requirements', 'dates', 'timeline'];
+
+function pick(o, keys) {
+  for (const k of keys) {
+    const v = o?.[k];
+    if (v != null && v !== '' && typeof v !== 'object') return v;
+  }
+  return null;
+}
+function pickNested(o, keys) {
+  const d = pick(o, keys);
+  if (d != null) return d;
+  for (const n of E_NEST) { const v = pick(o?.[n], keys); if (v != null) return v; }
+  return null;
+}
+
+/**
+ * Next.js (__NEXT_DATA__), Angular (serverApp-state) and similar pages embed
+ * the hackathon as JSON. Find the object that best matches the URL's slug.
+ */
+export function findEmbeddedHackathon(blobs, url) {
+  const hint = (slugHint(url) || '').toLowerCase();
+  const compactHint = hint.replace(/[^a-z0-9]/g, '');
+  let best = null;
+  for (const raw of (blobs || []).slice(0, 8)) {
+    let data;
+    try { data = JSON.parse(raw); } catch { continue; }
+    const seen = new Set();
+    let visited = 0;
+    (function walk(node, depth) {
+      if (!node || typeof node !== 'object' || depth > 9 || visited > 20000 || seen.has(node)) return;
+      seen.add(node); visited += 1;
+      if (Array.isArray(node)) { node.forEach((x) => walk(x, depth + 1)); return; }
+      const name = pick(node, E_NAME);
+      if (typeof name === 'string' && name.length > 2 && name.length < 200) {
+        const d = {
+          name: name.trim(),
+          startTime: toIso(pickNested(node, E_START)),
+          endTime: toIso(pickNested(node, E_END)),
+          registrationDeadline: toIso(pickNested(node, E_REG)),
+          submissionDeadline: toIso(pickNested(node, E_SUB)),
+        };
+        const dates = [d.startTime, d.endTime, d.registrationDeadline, d.submissionDeadline].filter(Boolean).length;
+        if (dates) {
+          let score = dates;
+          const slugs = ['slug', 'subdomain', 'public_url', 'seo_url', 'url', 'id'].map((k) => node[k]).filter((v) => v != null && typeof v !== 'object').map((v) => String(v).toLowerCase());
+          if (hint && slugs.some((v) => v === hint || v.includes(hint))) score += 20;
+          const cn = nameTokens(d.name).join('');
+          if (compactHint && cn && (compactHint.startsWith(cn) || cn.startsWith(compactHint))) score += 10;
+          if (!best || score > best.score) best = { ...d, score };
+        }
+      }
+      for (const v of Object.values(node)) if (v && typeof v === 'object') walk(v, depth + 1);
+    })(data, 0);
+  }
+  if (!best || best.score < 10) return null; // not confidently about THIS hackathon
+  const { score: _s, ...draft } = best;
+  return draft;
 }
 
 /* ------------------------------------------------------------------ */
@@ -250,6 +385,17 @@ export function collectFromHtml(html, url) {
     const content = (tag.match(/\bcontent\s*=\s*["']([^"']*)["']/i) || [])[1];
     if (key && content != null && !(key.toLowerCase() in metas)) metas[key.toLowerCase()] = decodeEntities(content);
   }
+  const jsonBlobs = [];
+  const blobRe = /<script[^>]*\btype\s*=\s*["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  while ((m = blobRe.exec(src)) !== null && jsonBlobs.length < 8) {
+    let body = m[1].trim();
+    if (!body || body.length > 3_000_000) continue;
+    // Angular TransferState escapes: &q; &a; &s; &l; &g;
+    if (/&[qaslg];/.test(body) && !body.trim().startsWith('{"')) {
+      body = body.replace(/&q;/g, '"').replace(/&s;/g, "'").replace(/&l;/g, '<').replace(/&g;/g, '>').replace(/&a;/g, '&');
+    }
+    jsonBlobs.push(body);
+  }
   const jsonLd = [];
   const ldRe = /<script[^>]+type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   while ((m = ldRe.exec(src)) !== null) jsonLd.push(m[1]);
@@ -262,7 +408,7 @@ export function collectFromHtml(html, url) {
       .replace(/[ \t]+/g, ' ')
       .replace(/\n\s*\n+/g, '\n'),
   ).slice(0, 60000);
-  return { url, title, metas, jsonLd, text };
+  return { url, title, metas, jsonLd, text, jsonBlobs };
 }
 
 function decodeEntities(s) {

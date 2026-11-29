@@ -75,3 +75,41 @@ test('date range without keywords', () => {
   const r = findKeywordDates('When: March 5, 2026 - March 7, 2026');
   assert.ok(r.start && r.end);
 });
+
+import { isChallengePage, usableName, nameFromUrl } from '../lib/shared/extract.js';
+
+test('live-site report: Cloudflare challenge never becomes the name', () => {
+  const html = '<html><head><title>Just a moment...</title></head><body>Checking if the site connection is secure. Enable JavaScript and cookies to continue</body></html>';
+  const d = extractHackathon(collectFromHtml(html, 'https://hackmit.devpost.com/'));
+  assert.equal(d.blocked, true);
+  assert.equal(d.name, 'Hackmit');
+  assert.equal(d.description, null);
+  assert.equal(isChallengePage('Attention Required! | Cloudflare', ''), true);
+});
+
+test('live-site report: platform suffixes and generic names', () => {
+  assert.equal(usableName('ETHIndia 2026 | Devfolio', 'https://ethindia.devfolio.co'), 'ETHIndia 2026');
+  assert.equal(usableName('HackX - AI Edition | Devfolio', 'https://hackx.devfolio.co'), 'HackX - AI Edition');
+  assert.equal(usableName('Unstop', 'https://unstop.com/hackathons/x-1234567'), null);
+  assert.equal(usableName('Devpost', 'https://x.devpost.com'), null);
+  assert.equal(nameFromUrl('https://unstop.com/hackathons/smart-india-hackathon-2026-1234567'), 'Smart India Hackathon 2026');
+  // Unstop page whose only title is the brand + marketing blurb
+  const html = `<title>Unstop</title><meta property="og:title" content="Unstop"><meta property="og:description" content="Unstop is India's largest platform for competitions and jobs">`;
+  const d = extractHackathon(collectFromHtml(html, 'https://unstop.com/hackathons/code-clash-iit-delhi-1234567'));
+  assert.equal(d.name, 'Code Clash Iit Delhi');
+  assert.equal(d.description, null, 'generic platform blurb is dropped');
+});
+
+test('live-site report: dates from embedded framework JSON', () => {
+  const next = JSON.stringify({ props: { pageProps: { hackathon: { slug: 'ethindia', name: 'ETHIndia 2026', starts_at: '2026-12-05T04:30:00Z', ends_at: '2026-12-07T10:30:00Z', hackathon_setting: { reg_ends_at: '2026-11-30T18:29:00Z' } }, related: [{ slug: 'other', name: 'Other Hack', starts_at: '2026-12-01T00:00:00Z' }] } } });
+  const html = `<title>ETHIndia 2026 | Devfolio</title><script id="__NEXT_DATA__" type="application/json">${next}</script>`;
+  const d = extractHackathon(collectFromHtml(html, 'https://ethindia.devfolio.co/'));
+  assert.equal(d.name, 'ETHIndia 2026');
+  assert.equal(d.startTime, '2026-12-05T04:30:00.000Z');
+  assert.equal(d.registrationDeadline, '2026-11-30T18:29:00.000Z');
+  // Angular TransferState with escaped quotes
+  const state = JSON.stringify({ k: { data: { id: 1234567, title: 'Code Clash', seo_url: 'code-clash-1234567', start_date: '2026-12-10 10:00:00', regnRequirements: { end_regn_dt: '2026-12-08 23:59:00' } } } }).replace(/"/g, '&q;');
+  const u = extractHackathon(collectFromHtml(`<title>Unstop</title><script id="serverApp-state" type="application/json">${state}</script>`, 'https://unstop.com/hackathons/code-clash-1234567'));
+  assert.equal(u.name, 'Code Clash');
+  assert.ok(u.registrationDeadline && u.startTime);
+});

@@ -10,5 +10,8 @@ export function collectPagePrimitives() {
   });
   const jsonLd = Array.from(document.querySelectorAll('script[type="application/ld+json"]')).map((s) => s.textContent || '');
   const text = (document.body ? document.body.innerText : '').slice(0, 60000);
-  return { url: location.href, title: document.title, metas, jsonLd, text };
+  // Framework state (Next.js __NEXT_DATA__, Angular serverApp-state…) often holds the dates.
+  const jsonBlobs = Array.from(document.querySelectorAll('script[type="application/json"]'))
+    .map((s) => s.textContent || '').filter((t) => t && t.length < 3000000).slice(0, 8);
+  return { url: location.href, title: document.title, metas, jsonLd, text, jsonBlobs };
 }

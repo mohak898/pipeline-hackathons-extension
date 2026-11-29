@@ -45,7 +45,20 @@ export async function unfurl(rawUrl) {
       if (size > 1_500_000) { await reader.cancel(); break; }
     }
     const draft = extractHackathon(collectFromHtml(html, u.href));
-    return { draft, status: res.status };
+    if (draft.blocked || res.status === 403 || res.status === 429 || res.status === 503) {
+      return {
+        draft: { ...extractHackathon({ url: u.href }), blocked: true },
+        status: res.status,
+        error: 'This site blocks automatic reading (bot protection), so only the name from the link was filled. Add the dates by hand, or open the page with the extension, which reads it in your browser.',
+      };
+    }
+    const platform = draft.platform;
+    const hint = draft.datesFound === 0
+      ? (['devfolio', 'unstop', 'devpost', 'luma', 'dorahacks', 'hack2skill', 'hackerearth'].includes(platform)
+        ? 'This platform loads its dates with JavaScript, so none could be read from the link. Add them by hand, or open the page with the extension, which captures them automatically.'
+        : 'No dates found on that page. Add them by hand.')
+      : null;
+    return { draft, status: res.status, hint };
   } catch {
     // Many SPA sites block bots — still return what the URL itself tells us
     return { error: 'Could not read the page — fill the details manually', draft: extractHackathon({ url: u.href }) };

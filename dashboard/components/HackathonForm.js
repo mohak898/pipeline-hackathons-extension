@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Field, Icon, Modal } from '@/components/ui';
 import { useWorkspace } from '@/lib/client/workspace';
 import { fromLocalInput, toLocalInput } from '@/lib/client/format';
@@ -35,6 +35,8 @@ export default function HackathonForm({ open, onClose, hackathon, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [hint, setHint] = useState('');
+  // What the last fetch filled: a re-fetch may replace those values, never what you typed.
+  const fetched = useRef({});
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
 
   async function fetchDetails() {
@@ -43,18 +45,26 @@ export default function HackathonForm({ open, onClose, hackathon, onSaved }) {
     try {
       const r = await api('GET', `unfurl?url=${encodeURIComponent(f.url.trim())}`);
       const d = r.draft || {};
-      setF((x) => ({
-        ...x,
-        name: x.name || d.name || '',
-        url: d.url || x.url,
-        mode: d.mode || x.mode,
-        location: x.location || d.location || '',
-        description: x.description || d.description || '',
-        image: x.image || d.image || null,
-        ...Object.fromEntries(DATE_FIELDS.map(([k]) => [k, x[k] || toLocalInput(d[k])])),
-      }));
+      const incoming = {
+        name: d.name || '', mode: d.mode || '', location: d.location || '', description: d.description || '',
+        ...Object.fromEntries(DATE_FIELDS.map(([k]) => [k, toLocalInput(d[k])])),
+      };
+      setF((x) => {
+        const next = { ...x, url: d.url || x.url, image: d.image || x.image || null };
+        const filled = {};
+        for (const [k, v] of Object.entries(incoming)) {
+          if (!v) continue;
+          const mine = x[k] && x[k] !== 'unknown' && x[k] !== fetched.current[k];
+          if (!mine) { next[k] = v; filled[k] = v; }
+        }
+        fetched.current = filled;
+        return next;
+      });
       const found = DATE_FIELDS.filter(([k]) => d[k]).length;
-      setHint(r.error ? r.error : `Filled ${d.name ? 'name' : 'nothing for name'}${found ? ` and ${found} date${found > 1 ? 's' : ''}` : ', no dates found'} — double-check before saving.`);
+      setHint(r.error || [
+        d.name ? `Filled “${d.name}”${found ? ` and ${found} date${found > 1 ? 's' : ''}` : ''}.` : 'Couldn’t read a name.',
+        r.hint || (found ? 'Double-check before saving.' : ''),
+      ].filter(Boolean).join(' '));
     } catch { /* toast shown */ }
     setFetching(false);
   }
