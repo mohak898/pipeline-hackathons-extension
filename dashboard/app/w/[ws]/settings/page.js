@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useOrigin } from '@/lib/client/hooks';
 import { useWorkspace, forgetWorkspace } from '@/lib/client/workspace';
 import { CopyButton, Field, Icon, TimeAgo } from '@/components/ui';
+import { exportPanicKit } from '@/lib/client/export';
 
 export default function SettingsPage() {
   const { snap, isLead, me } = useWorkspace();
@@ -17,6 +18,7 @@ export default function SettingsPage() {
       {isLead && <General />}
       <Extension />
       <Calendar />
+      <Backup />
       {isLead ? <Reminders /> : <section className="card p-5"><p className="font-semibold">Team reminders</p><p className="text-muted text-[13px] mt-1">{snap.workspace.settings?.webhookConfigured ? 'Deadline reminders are posted to the team’s Discord/Slack channel.' : 'Ask your lead to connect a Discord or Slack channel for deadline reminders.'}</p></section>}
       {isLead && <PublicShare />}
       <Danger me={me} />
@@ -158,6 +160,15 @@ function Danger({ me }) {
           }}>Delete workspace</button>
         )}
       </div>
+    </Card>
+  );
+}
+
+function Backup() {
+  const { snap } = useWorkspace();
+  return (
+    <Card id="backup" title="Backup and panic kit" desc="Downloads the whole workspace (deadlines, registrations, tasks, ideas, projects, discussions) as a readable Markdown file plus a JSON copy. Works offline from this device’s saved copy. Grab one before a hackathon starts.">
+      <button className="btn" onClick={() => exportPanicKit(snap)}><Icon name="archive" size={14} />Download backup</button>
     </Card>
   );
 }

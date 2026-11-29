@@ -203,6 +203,7 @@ Back up `$DATA_DIR/db.json`. It holds everything.
 | `FIREBASE_SERVICE_ACCOUNT` | — | Service-account JSON (or use `GOOGLE_APPLICATION_CREDENTIALS`) |
 | `CRON_SECRET` | — | **Required** for `/api/cron/reminders` (it is disabled when unset) |
 | `PUBLIC_BASE_URL` | request host | Absolute URL used in sign-in links, the calendar feed and pairing codes |
+| `ADMIN_TOKEN` | — | Opens the owner console at `/admin` (capture health + field mappings). 12+ chars; disabled when unset |
 | `NEXT_PUBLIC_EXTENSION_LINK` | GitHub README | Target of the landing page's *Get the extension* button |
 
 ## 9. Data model
@@ -241,6 +242,26 @@ Implemented once in `dashboard/lib/shared/canonical.js` and used by the extensio
 2. **Same event on different URLs** (`isSameHackathon`): identical name tokens (ignoring "hackathon", the year, punctuation) with deadlines within 3 days, **or** name similarity ≥ 0.75 with deadlines within 1 day. Two different ids on the same platform are never merged.
 3. **Merge** (`mergeHackathon`): fills empty fields, keeps the original URL and stores the others in `altUrls`. It never overwrites fields a human edited (`userEdited`), never changes the stage or registrations, and a capture can only move the stage *forward*.
 4. The extension also keeps per-tab dedup marks in `chrome.storage.session`. These survive service-worker restarts.
+
+## 10b. Capture resilience (platforms change constantly)
+
+Unstop, Devfolio and Devpost change URLs, UI and API shapes often. Capture is built to survive that:
+
+1. **Platform IDs first.** Parsers read each platform's own id (`unstop:<id>`, `devfolio:<uuid>`…) into `extId`; the server matches on it before the URL key and the name+date fingerprint, so a renamed slug or new URL style still merges into the same record.
+2. **No dependence on page layout.** Capture reads the JSON the page already downloads (and JSON-LD/meta as fallback), never DOM selectors.
+3. **Server-controlled field mappings.** `background/network-rules.js` holds built-in field lists per platform. The owner adds new field names in **`/admin` → Field mappings**. Every connected extension downloads them (`GET /api/ext/rules`) at its next sync, ≤15 min, with no extension release. Overrides can only *add* names; defaults stay. It's data only, never code (MV3 forbids remote code).
+4. **Capture health.** Every non-clean capture (`partial`, `nomatch`, `nocandidate`, `error`) is reported anonymously (`POST /api/ext/health`: platform, outcome, missing fields, API path with ids stripped, key *names* only). `/admin` shows a per-platform breakage radar with the field names the platform now sends: copy the new name into the mappings and publish.
+5. **Diagnostics in the popup.** Settings → *Capture diagnostics* lists the last 40 attempts and has **Copy report**, which users can send when something looks wrong.
+
+## 10c. Offline-first and outage safety
+
+A team must never lose its plan mid-hackathon because the server or network is down.
+
+- **Cached workspace:** the last snapshot is stored in IndexedDB (`lib/client/offline.js`) and shown instantly; the service worker (`public/sw.js`) keeps every visited page and its data payloads so navigation works offline.
+- **Offline change queue:** changes made while the server is unreachable (network error or 502/503/504) go to an outbox and replay **in order** when it returns. A banner shows what's queued; chat messages appear immediately as "Waiting to sync…". Creates made offline can't navigate to the new item (no id yet) and simply appear after sync.
+- **Panic kit:** *Download backup* (Settings → Backup, and in the offline banner) exports the whole workspace as readable Markdown plus JSON, built in the browser, so it works offline too.
+- **Outside the product:** calendar feed (deadlines on phones), Discord/Slack reminders, and code always lives in GitHub. Projects only link to it.
+- **Still to do:** nightly server backups to object storage, an uptime monitor/status page, auto-commit of `HACKATHON.md` to the team's repo.
 
 ## 11. Roles & permissions
 
@@ -297,7 +318,9 @@ All endpoints live under `/api`. JSON in, JSON out.
 | `POST /w/:ws/ideas/:id/vote` `{up}` · `/promote` | cookie | Vote · turn into a project |
 | `POST /w/:ws/announcements/:id/ack` | cookie | Acknowledge a CTA |
 | `POST /w/:ws/messages` `{threadType, threadId, body}` · `DELETE /messages/:id` | cookie | Chat |
-| `GET /ext/ping` · `GET /ext/hackathons` · `POST /ext/hackathons {items[]}` | Bearer device token | Extension sync (CORS open) |
+| `GET /ext/ping` · `GET /ext/hackathons` · `POST /ext/hackathons {items[]}` | Bearer device token | Extension sync (CORS open). Items may carry `extId` (platform id) |
+| `GET /ext/rules` · `POST /ext/health {events[]}` | Bearer device token | Field-mapping overrides · anonymous capture-health events |
+| `GET /admin/health?days=14` · `GET/PUT /admin/rules` | Bearer `ADMIN_TOKEN` | Owner console data |
 
 ## 14. Testing
 

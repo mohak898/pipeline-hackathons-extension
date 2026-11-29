@@ -103,3 +103,17 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
 }
 .toast.is-on { opacity: 1; transform: translate(-50%, 0); }
 .field input[type="datetime-local"] { font-size: 12px; padding: 7px 6px; }
+
+/* Diagnostics */
+.diag summary { cursor: pointer; list-style: none; }
+.diag summary::-webkit-details-marker { display: none; }
+.diag summary::after { content: '▸'; float: right; color: var(--muted); }
+.diag[open] summary::after { content: '▾'; }
+.diag > p { margin-top: 6px; }
+.diag__list { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
+.diag__list li { font-size: 11.5px; line-height: 1.4; padding: 6px 8px; border-radius: 8px; background: var(--surface-2); word-break: break-word; }
+.diag__tag { display: inline-block; font-weight: 700; padding: 0 6px; border-radius: 6px; margin-right: 4px; }
+.diag__tag--ok { background: rgba(34,197,94,.15); color: var(--accent); }
+.diag__tag--partial { background: rgba(245,158,11,.15); color: var(--amber); }
+.diag__tag--nomatch, .diag__tag--nocandidate, .diag__tag--error { background: rgba(239,68,68,.15); color: var(--red); }
+.diag__actions { display: flex; gap: 6px; }

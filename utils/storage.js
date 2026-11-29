@@ -121,3 +121,32 @@ export async function markSeen(key, sig) {
   await chrome.storage.session.set({ [K_SEEN]: seen });
 }
 export async function clearSeen() { await chrome.storage.session.remove(K_SEEN); }
+
+/* ── Diagnostics, health queue, remote field mappings ───────────── */
+const K_DIAG = 'hpt_diag';
+const K_HEALTH = 'hpt_health_queue';
+const K_RULES = 'hpt_rules';
+
+/** Keep the last 40 capture attempts for the popup's Diagnostics view. */
+export async function logDiagnostic(entry) {
+  const list = (await chrome.storage.local.get(K_DIAG))[K_DIAG] || [];
+  list.unshift({ ...entry, at: new Date().toISOString() });
+  await chrome.storage.local.set({ [K_DIAG]: list.slice(0, 40) });
+}
+export async function getDiagnostics() { return (await chrome.storage.local.get(K_DIAG))[K_DIAG] || []; }
+export async function clearDiagnostics() { await chrome.storage.local.remove(K_DIAG); }
+
+/** Anonymous health events waiting to be sent (capped). */
+export async function queueHealth(ev) {
+  const q = (await chrome.storage.local.get(K_HEALTH))[K_HEALTH] || [];
+  q.push(ev);
+  await chrome.storage.local.set({ [K_HEALTH]: q.slice(-50) });
+}
+export async function takeHealth() {
+  const q = (await chrome.storage.local.get(K_HEALTH))[K_HEALTH] || [];
+  await chrome.storage.local.remove(K_HEALTH);
+  return q;
+}
+
+export async function getRules() { return (await chrome.storage.local.get(K_RULES))[K_RULES] || null; }
+export async function setRules(rules) { await chrome.storage.local.set({ [K_RULES]: rules }); }

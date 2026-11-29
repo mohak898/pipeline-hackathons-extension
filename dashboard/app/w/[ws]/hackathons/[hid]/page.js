@@ -201,7 +201,7 @@ function NewProjectInline({ hackathonId }) {
     <form className="flex gap-2" onSubmit={async (e) => {
       e.preventDefault();
       if (!name.trim()) return;
-      try { const p = await api('POST', 'projects', { name, hackathonId }); router.push(`/w/${wsId}/projects/${p.id}`); } catch { /* toast */ }
+      try { const p = await api('POST', 'projects', { name, hackathonId }); if (p?.id) router.push(`/w/${wsId}/projects/${p.id}`); else setName(''); } catch { /* toast */ }
     }}>
       <input className="input" placeholder="New project for this hackathon…" value={name} onChange={(e) => setName(e.target.value)} />
       <button className="btn" disabled={!name.trim()}><Icon name="plus" size={14} />Create</button>

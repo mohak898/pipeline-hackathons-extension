@@ -67,3 +67,25 @@ test('pairing string parsing', () => {
   assert.throws(() => parsePairing('hpt_a.b'));
   assert.throws(() => parsePairing('https://x.com#garbage'));
 });
+
+import { analyzeApiResponse, mergeRules } from '../../background/network-rules.js';
+
+test('analyze: platform id, outcomes and server field overrides', () => {
+  const page = 'https://unstop.com/hackathons/code-clash-iit-1234567';
+  // Platform renamed its deadline field to something we don't know yet
+  const json = { data: { id: 1234567, title: 'Code Clash', start_date: '2026-12-01T10:00:00Z', regn_close_ts: '2026-11-30T18:00:00Z' } };
+  const before = analyzeApiResponse('unstop', json, page);
+  assert.equal(before.draft.extId, 'unstop:1234567');
+  assert.ok(before.missing.includes('regEnd'));
+  assert.ok(before.keys.includes('regn_close_ts'), 'diagnostics show the new key name');
+  // Owner adds the new name on the dashboard → fixed without an extension release
+  const after = analyzeApiResponse('unstop', json, page, { version: 2, platforms: { unstop: { regEnd: ['regn_close_ts'] } } });
+  assert.equal(after.draft.registrationDeadline, '2026-11-30T18:00:00.000Z');
+  assert.ok(!after.missing.includes('regEnd'));
+  // Overrides only add; defaults survive
+  assert.ok(mergeRules('unstop', { platforms: { unstop: { regEnd: ['x'] } } }).regEnd.includes('end_regn_dt'));
+  // Listing page → nomatch, never a draft
+  assert.equal(analyzeApiResponse('unstop', json, 'https://unstop.com/hackathons').outcome, 'nomatch');
+  // Response with no hackathon-shaped object
+  assert.equal(analyzeApiResponse('unstop', { user: { name: 'x' } }, page).outcome, 'nocandidate');
+});

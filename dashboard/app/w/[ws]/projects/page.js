@@ -69,7 +69,7 @@ function NewProject({ onClose }) {
       <button className="btn btn-primary" form="proj-form">Create</button></>}>
       <form id="proj-form" className="flex flex-col gap-3.5" onSubmit={async (e) => {
         e.preventDefault();
-        try { const p = await api('POST', 'projects', { ...f, hackathonId: f.hackathonId || null }); router.push(`/w/${wsId}/projects/${p.id}`); } catch { /* toast */ }
+        try { const p = await api('POST', 'projects', { ...f, hackathonId: f.hackathonId || null }); if (p?.id) router.push(`/w/${wsId}/projects/${p.id}`); else onClose(); } catch { /* toast */ }
       }}>
         <Field label="Name"><input className="input" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label="For hackathon (optional)">

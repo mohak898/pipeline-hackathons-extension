@@ -261,3 +261,32 @@ $('#btn-clear').addEventListener('click', async () => {
 });
 
 loadState();
+
+/* ------------------------------------------------------------------ */
+/*  Diagnostics                                                        */
+/* ------------------------------------------------------------------ */
+let diagReport = '';
+async function loadDiagnostics() {
+  const r = await chrome.runtime.sendMessage({ type: 'GET_DIAGNOSTICS' });
+  const list = r?.list || [];
+  const ok = list.filter((d) => d.outcome === 'ok').length;
+  $('#diag-meta').textContent = `Extension ${r?.version || '?'} · field mappings v${r?.rulesVersion || 0} · ${list.length} recent attempts, ${ok} clean`;
+  $('#diag-list').innerHTML = list.length ? list.map((d) => `
+    <li><span class="diag__tag diag__tag--${esc(d.outcome)}">${esc(d.outcome)}</span><b>${esc(d.platform)}</b> ${esc(d.page)}
+      ${d.name ? `<br>→ ${esc(d.name)}${d.extId ? ` <span class="muted">(${esc(d.extId)})</span>` : ''}` : ''}
+      ${d.missing?.length ? `<br><span class="muted">missing: ${esc(d.missing.join(', '))}</span>` : ''}
+    </li>`).join('') : '<li class="muted">Nothing yet — open a hackathon page on Devfolio, Devpost or Unstop.</li>';
+  diagReport = [
+    `Pipeline capture report — extension ${r?.version}, mappings v${r?.rulesVersion || 0}, ${new Date().toISOString()}`,
+    ...list.map((d) => `${d.at} | ${d.platform} | ${d.outcome} | page ${d.page} | api ${d.api || '-'} | missing [${(d.missing || []).join(',')}] | keys [${(d.keys || []).join(',')}]${d.extId ? ` | id ${d.extId}` : ''}`),
+  ].join('\n');
+}
+$('#diag').addEventListener('toggle', (e) => { if (e.target.open) loadDiagnostics(); });
+$('#btn-diag-copy').addEventListener('click', async () => {
+  await loadDiagnostics();
+  try { await navigator.clipboard.writeText(diagReport); toast('Report copied'); } catch { toast('Could not copy'); }
+});
+$('#btn-diag-clear').addEventListener('click', async () => {
+  await chrome.runtime.sendMessage({ type: 'CLEAR_DIAGNOSTICS' });
+  await loadDiagnostics();
+});

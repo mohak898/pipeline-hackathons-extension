@@ -13,9 +13,16 @@
 
 import { canonicalKey, detectPlatform as detectAny, nameTokens, slugHint, toIso } from '../utils/shared/canonical.js';
 
-const FIELDS = {
+/**
+ * Built-in field mappings. The dashboard can ADD names per field at runtime
+ * (Admin → Field mappings, served by /api/ext/rules): overrides are tried
+ * first, then these defaults, so a platform renaming a field is fixed for
+ * every user without shipping a new extension.
+ */
+export const DEFAULT_RULES = {
   devfolio: {
     name: ['name', 'title', 'hackathon_name'],
+    id: ['uuid', 'id', 'hackathon_id'],
     slug: ['slug', 'subdomain'],
     start: ['starts_at', 'start_date', 'startDate', 'start_time'],
     end: ['ends_at', 'end_date', 'endDate', 'end_time'],
@@ -25,6 +32,7 @@ const FIELDS = {
   },
   devpost: {
     name: ['title', 'name'],
+    id: ['id', 'challenge_id', 'hackathon_id'],
     slug: ['url', 'slug', 'subdomain'],
     start: ['start_date', 'startDate', 'start_at', 'open_date', 'submission_period_start'],
     end: ['end_date', 'endDate', 'end_at', 'close_date', 'submission_period_end'],
@@ -34,6 +42,7 @@ const FIELDS = {
   },
   unstop: {
     name: ['title', 'name', 'opportunity_title', 'competition_title', 'event_name', 'hackathon_name', 'heading'],
+    id: ['id', 'opportunity_id', 'competition_id'],
     slug: ['public_url', 'seo_url', 'slug', 'url', 'id'],
     start: ['start_date', 'startDate', 'start_time', 'festival_start_date', 'competition_start_date', 'event_start_date'],
     end: ['end_date', 'endDate', 'end_time', 'festival_end_date', 'competition_end_date', 'event_end_date'],
@@ -43,9 +52,24 @@ const FIELDS = {
   },
 };
 
+export const RULE_FIELDS = ['name', 'slug', 'id', 'start', 'end', 'regEnd', 'subEnd', 'nested'];
+
+/** Defaults + server overrides (override names first, no duplicates). */
+export function mergeRules(platform, overrides) {
+  const base = DEFAULT_RULES[platform];
+  if (!base) return null;
+  const extra = overrides?.platforms?.[platform] || overrides?.[platform] || {};
+  const out = {};
+  for (const f of RULE_FIELDS) {
+    const add = Array.isArray(extra[f]) ? extra[f].filter((k) => typeof k === 'string') : [];
+    out[f] = [...new Set([...add, ...(base[f] || [])])];
+  }
+  return out;
+}
+
 export function detectPlatform(url) {
   const p = detectAny(url);
-  return FIELDS[p] ? p : null;
+  return DEFAULT_RULES[p] ? p : null;
 }
 
 function first(obj, keys) {
@@ -145,27 +169,53 @@ function toDraft(obj, f, platform, pageUrl) {
 }
 
 /**
- * @returns {object|null} hackathon draft, or null when the response is not
- *   confidently about THIS page's hackathon.
+ * Full analysis of one API response, used for capture AND diagnostics.
+ * @returns {{ draft: object|null, outcome: 'ok'|'partial'|'nomatch'|'nocandidate'|'error',
+ *   missing: string[], keys: string[], candidates: number }}
+ *   `keys` are key NAMES only (never values) — safe to report.
  */
-export function parseApiResponse(platformKey, json, pageUrl) {
-  const f = FIELDS[platformKey];
-  if (!f || !json || typeof json !== 'object') return null;
+export function analyzeApiResponse(platformKey, json, pageUrl, overrides) {
+  const f = mergeRules(platformKey, overrides);
+  const empty = { draft: null, missing: [], keys: [], candidates: 0 };
+  if (!f || !json || typeof json !== 'object') return { ...empty, outcome: 'nocandidate' };
   const pageKey = canonicalKey(pageUrl);
-  if (!pageKey) return null; // listing/search/profile page — never save
+  if (!pageKey) return { ...empty, outcome: 'nomatch' }; // listing/search/profile page — never save
   const hint = slugHint(pageUrl);
   try {
-    const cands = gatherCandidates(json, f.name)
+    const all = gatherCandidates(json, f.name);
+    const cands = all
       .map((o) => ({ o, d: toDraft(o, f, platformKey, pageUrl) }))
       .filter(({ d }) => d.name && (d.startTime || d.endTime || d.registrationDeadline));
-    if (!cands.length) return null;
+    if (!cands.length) {
+      const sample = all[0] || (Array.isArray(json) ? json[0] : json);
+      return { ...empty, outcome: 'nocandidate', keys: keyNames(sample), candidates: all.length };
+    }
     const ranked = cands.map((c) => ({ ...c, s: score(c.o, f, pageKey, hint) })).sort((a, b) => b.s - a.s);
     const best = ranked[0];
-    if (best.s <= 0) return null; // nothing matches this page's slug/id
-    if (ranked[1] && ranked[1].s === best.s && ranked[1].d.name !== best.d.name) return null; // ambiguous
-    return best.d;
+    const keys = keyNames(best.o);
+    if (best.s <= 0) return { ...empty, outcome: 'nomatch', keys, candidates: cands.length };
+    if (ranked[1] && ranked[1].s === best.s && ranked[1].d.name !== best.d.name) {
+      return { ...empty, outcome: 'nomatch', keys, candidates: cands.length };
+    }
+    const id = first(best.o, f.id);
+    const draft = { ...best.d, ...(id != null && String(id).length <= 80 ? { extId: `${platformKey}:${String(id)}` } : {}) };
+    const missing = [
+      ['start', draft.startTime], ['end', best.d.endTime], ['regEnd', draft.registrationDeadline], ['subEnd', draft.submissionDeadline],
+    ].filter(([, v]) => !v).map(([k]) => k);
+    const outcome = missing.includes('regEnd') && missing.includes('end') ? 'partial' : 'ok';
+    return { draft, outcome, missing, keys, candidates: cands.length };
   } catch (err) {
     console.debug(`[HPT] parse error (${platformKey})`, err);
-    return null;
+    return { ...empty, outcome: 'error' };
   }
+}
+
+function keyNames(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return [];
+  return Object.keys(obj).filter((k) => /^[A-Za-z0-9_$.-]{1,60}$/.test(k)).slice(0, 40);
+}
+
+/** @returns {object|null} hackathon draft, or null when not confidently about THIS page. */
+export function parseApiResponse(platformKey, json, pageUrl, overrides) {
+  return analyzeApiResponse(platformKey, json, pageUrl, overrides).draft;
 }

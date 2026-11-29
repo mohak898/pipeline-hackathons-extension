@@ -48,7 +48,7 @@ export default function Ideas({ hackathonId, showHackathon = false }) {
             </div>
             <div className="flex flex-col gap-1.5 shrink-0">
               {i.status !== 'picked' && <button className="btn btn-sm" onClick={async () => {
-                try { const p = await api('POST', `ideas/${i.id}/promote`, {}); toast('Project created'); router.push(`/w/${wsId}/projects/${p.id}`); } catch { /* toast */ }
+                try { const p = await api('POST', `ideas/${i.id}/promote`, {}); if (p?.id) { toast('Project created'); router.push(`/w/${wsId}/projects/${p.id}`); } } catch { /* toast */ }
               }}>Build it</button>}
               {i.status === 'open' && <button className="btn btn-ghost btn-sm" onClick={() => api('PATCH', `ideas/${i.id}`, { status: 'parked' })}>Park</button>}
               {i.status === 'parked' && <button className="btn btn-ghost btn-sm" onClick={() => api('PATCH', `ideas/${i.id}`, { status: 'open' })}>Reopen</button>}

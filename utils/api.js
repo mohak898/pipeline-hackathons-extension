@@ -66,3 +66,17 @@ export async function pushHackathons(items) {
   if (!conn) return null;
   return (await call(conn, 'POST', 'hackathons', { items })).results || [];
 }
+
+/** Field-mapping overrides maintained on the dashboard (data only). */
+export async function fetchRules() {
+  const conn = await getConnection();
+  if (!conn) return null;
+  return call(conn, 'GET', 'rules');
+}
+
+/** Anonymous capture-health events (no values, no personal data). */
+export async function pushHealth(events) {
+  const conn = await getConnection();
+  if (!conn || !events.length) return null;
+  return call(conn, 'POST', 'health', { events });
+}

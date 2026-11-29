@@ -74,8 +74,10 @@ export default function HackathonForm({ open, onClose, hackathon, onSaved }) {
         onSaved?.(hackathon);
       } else {
         const r = await api('POST', 'hackathons', { ...body, registerSelf });
-        toast(r.merged ? `Already in the pipeline — merged into “${r.hackathon.name}”` : 'Hackathon added');
-        onSaved?.(r.hackathon);
+        if (!r.queued) {
+          toast(r.merged ? `Already in the pipeline — merged into “${r.hackathon.name}”` : 'Hackathon added');
+          onSaved?.(r.hackathon);
+        }
       }
       onClose();
     } catch { /* toast shown */ }

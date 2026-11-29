@@ -89,6 +89,16 @@
         <button type="submit" class="btn btn--primary btn--block">Connect workspace</button>
       </form>
       <hr />
+      <details id="diag" class="card diag">
+        <summary class="strong">Capture diagnostics</summary>
+        <p class="muted small">What the extension saw on hackathon pages. If a platform changed and capture broke, copy this report and send it to the team behind the dashboard. It contains page paths and field names only, no personal data.</p>
+        <p id="diag-meta" class="muted small"></p>
+        <ul id="diag-list" class="diag__list"></ul>
+        <div class="diag__actions">
+          <button id="btn-diag-copy" class="btn btn--ghost btn--sm">Copy report</button>
+          <button id="btn-diag-clear" class="btn btn--ghost btn--sm">Clear</button>
+        </div>
+      </details>
       <button id="btn-clear" class="btn btn--danger btn--block btn--sm">Clear local captures</button>
       <p class="muted small center">Teammates don't need the extension — they use the dashboard.</p>
     </section>

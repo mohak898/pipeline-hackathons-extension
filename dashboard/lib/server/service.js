@@ -65,6 +65,7 @@ function hackathonFields(b) {
   return clean({
     name: str(b.name, 160),
     url: url(b.url),
+    extId: optStr(b.extId, 120),
     platform: str(b.platform, 30),
     stage: oneOf(b.stage, STAGE_IDS, 'stage'),
     result: b.result === undefined ? undefined : oneOf(b.result || 'none', ['none', 'won', 'finalist', 'participated', 'dropped'], 'result'),
@@ -312,7 +313,9 @@ export async function snapshot(ws, me, sinceRev) {
 async function findDuplicate(wsId, candidate) {
   const all = await getDb().find('hackathons', { workspaceId: wsId });
   const nu = candidate.url ? normalizeUrl(candidate.url) : null;
-  return all.find((h) => (candidate.key && h.key === candidate.key)
+  const ext = candidate.extIds || [];
+  return all.find((h) => (ext.length && (h.extIds || []).some((x) => ext.includes(x)))
+    || (candidate.key && h.key === candidate.key)
     || (nu && (normalizeUrl(h.url || '') === nu || (h.altUrls || []).includes(nu)))
     || isSameHackathon(h, candidate)) || null;
 }
@@ -322,10 +325,11 @@ async function findDuplicate(wsId, candidate) {
  * (auto capture) so that both paths share one dedup rule.
  */
 export async function upsertHackathon(ws, me, body, { source = 'manual', registerSelf = false } = {}) {
-  const f = hackathonFields(body);
+  const { extId, ...f } = hackathonFields(body);
   if (!f.name) throw bad('Hackathon name is required');
   const candidate = {
     ...f,
+    extIds: extId ? [extId] : [],
     url: f.url ? normalizeUrl(f.url) : null,
     key: f.url ? canonicalKey(f.url) : null,
     platform: f.platform || (f.url ? detectPlatform(f.url) : 'web'),
@@ -334,7 +338,8 @@ export async function upsertHackathon(ws, me, body, { source = 'manual', registe
   const dup = await findDuplicate(ws.id, candidate);
   let h; let created = false;
   if (dup) {
-    h = mergeHackathon(dup, { ...candidate, stage: undefined });
+    h = mergeHackathon(dup, { ...candidate, stage: undefined, extIds: undefined });
+    h.extIds = [...new Set([...(dup.extIds || []), ...candidate.extIds])].slice(0, 10);
     if (f.stage && STAGE_IDS.indexOf(f.stage) > STAGE_IDS.indexOf(dup.stage)) h.stage = f.stage; // only move forward
     h.updatedAt = now();
   } else {
@@ -361,7 +366,7 @@ async function loadIn(coll, ws, id) {
 
 export async function updateHackathon(ws, me, id, body) {
   const h = await loadIn('hackathons', ws, id);
-  const f = hackathonFields(body);
+  const { extId: _ignored, ...f } = hackathonFields(body);
   if (f.url) { f.url = normalizeUrl(f.url); f.key = canonicalKey(f.url); f.platform = f.platform || detectPlatform(f.url); }
   const edited = new Set(h.userEdited || []);
   for (const k of USER_EDITABLE_TRACKED) if (k in f) edited.add(k);

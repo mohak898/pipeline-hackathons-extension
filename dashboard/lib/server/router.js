@@ -7,6 +7,7 @@ import { HttpError } from './service.js';
 import { getDb } from './db.js';
 import { runReminders, buildIcs, sendWebhook } from './notify.js';
 import { unfurl } from './unfurl.js';
+import { assertAdmin, getExtRules, healthReport, recordHealth, setExtRules } from './capture.js';
 
 const COOKIE_PREFIX = 'hpt_';
 const json = (data, status = 200, headers = {}) => Response.json(data, { status, headers });
@@ -89,6 +90,15 @@ async function route(req, seg) {
     return json({ report: await runReminders() });
   }
 
+  /* ---------- product owner (Bearer ADMIN_TOKEN) ---------- */
+  if (a === 'admin') {
+    assertAdmin(req);
+    if (b === 'health' && m === 'GET') return json({ rows: await healthReport(Number(url.searchParams.get('days')) || 14) });
+    if (b === 'rules' && m === 'GET') return json(await getExtRules());
+    if (b === 'rules' && m === 'PUT') return json(await setExtRules(await body(req)));
+    return json({ error: 'Unknown endpoint' }, 404);
+  }
+
   /* ---------- extension (Bearer device token, CORS) ---------- */
   if (a === 'ext') {
     if (m === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
@@ -98,6 +108,8 @@ async function route(req, seg) {
     if (b === 'ping') {
       return json({ workspace: { id: ws.id, name: ws.name }, member: { id: me.id, name: me.name, role: me.role }, dashboardUrl: `${baseUrl(req)}/w/${ws.id}` }, 200, CORS);
     }
+    if (b === 'rules' && m === 'GET') return json(await getExtRules(), 200, CORS);
+    if (b === 'health' && m === 'POST') return json(await recordHealth((await body(req)).events), 200, CORS);
     if (b === 'hackathons' && m === 'GET') {
       const hacks = await getDb().find('hackathons', { workspaceId: ws.id });
       return json({ hackathons: hacks.filter((h) => !h.archived) }, 200, CORS);
