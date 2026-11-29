@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useWorkspace } from '@/lib/client/workspace';
-import { Avatar, Empty, Field, Icon, Modal, RichText } from '@/components/ui';
+import { Avatar, CopyButton, Empty, Field, Icon, Modal, RichText } from '@/components/ui';
 import Tasks from '@/components/Tasks';
 import Thread from '@/components/Thread';
 import { PROJECT_STATUSES } from '@/lib/shared/model';
@@ -61,6 +61,7 @@ export default function ProjectDetail() {
               </label>
             ))}
           </section>
+          <RepoBackup p={p} />
           {(isLead || p.createdBy === me.id) && (
             <button className="btn btn-danger" onClick={async () => {
               if (!confirm(`Delete project “${p.name}” and its tasks?`)) return;
@@ -102,5 +103,61 @@ function EditProject({ p, onClose }) {
         <Field label="Pitch deck / video URL" className="sm:col-span-2"><input className="input" value={f.pitchUrl} onChange={set('pitchUrl')} /></Field>
       </form>
     </Modal>
+  );
+}
+
+const WORKFLOW = `# Keeps HACKATHON.md in sync with your Pipeline project (hourly).
+# Setup: repo Settings → Secrets and variables → Actions → New secret
+#   Name: PIPELINE_EXPORT_URL   Value: (the export link from Pipeline)
+name: Pipeline project sync
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download HACKATHON.md
+        env:
+          URL: \${{ secrets.PIPELINE_EXPORT_URL }}
+        run: curl -fsS "$URL" -o HACKATHON.md
+      - name: Commit if changed
+        run: |
+          git config user.name "pipeline-sync"
+          git config user.email "pipeline-sync@users.noreply.github.com"
+          git add HACKATHON.md
+          git diff --cached --quiet || (git commit -m "Sync HACKATHON.md from Pipeline" && git push)
+`;
+
+function RepoBackup({ p }) {
+  const { api } = useWorkspace();
+  const [link, setLink] = useState(null);
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([WORKFLOW], { type: 'text/yaml' }));
+    const a = document.createElement('a'); a.href = url; a.download = 'pipeline-sync.yml'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+  return (
+    <section className="card p-4">
+      <p className="font-semibold">Back up to your repo</p>
+      <p className="text-[12.5px] text-muted mt-1">Your GitHub repo keeps a <span className="kbd">HACKATHON.md</span> with this project’s plan, tasks, deadlines and discussion, updated hourly. It stays safe even if Pipeline is down, and judges like it.</p>
+      {!link ? (
+        <button className="btn btn-sm mt-3" onClick={async () => { try { setLink(await api('POST', `projects/${p.id}/export-key`, {})); } catch { /* toast */ } }}><Icon name="link" size={13} />Set up repo backup</button>
+      ) : (
+        <ol className="text-[12.5px] mt-3 flex flex-col gap-2 list-decimal pl-4">
+          <li>Copy your private export link (shown once):
+            <div className="flex gap-2 mt-1"><input readOnly className="input mono text-[11px] h-8" value={link.url} onFocus={(e) => e.target.select()} /><CopyButton text={link.url} /></div>
+          </li>
+          <li>In the repo: <b>Settings → Secrets and variables → Actions → New secret</b>, named <span className="kbd">PIPELINE_EXPORT_URL</span>, with the link as the value.</li>
+          <li><button className="text-accent underline" onClick={download}>Download pipeline-sync.yml</button> and commit it to <span className="kbd">.github/workflows/</span> in the repo.</li>
+          <li>Run it once from the repo’s <b>Actions</b> tab (“Run workflow”) to check.</li>
+        </ol>
+      )}
+      {link && <p className="text-[11.5px] text-faint mt-2">Setting it up again creates a new link and the old one stops working.</p>}
+    </section>
   );
 }

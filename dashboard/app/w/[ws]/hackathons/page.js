@@ -55,7 +55,7 @@ export default function HackathonsPage() {
         </Empty>
       ) : view === 'board' ? <Board list={list} /> : view === 'list' ? <ListView list={list} /> : <Timeline list={list} />}
 
-      {adding && <HackathonForm open onClose={() => setAdding(false)} />}
+      {adding && <HackathonForm open initialUrl={params.get('url') || ''} onClose={() => setAdding(false)} />}
     </div>
   );
 }

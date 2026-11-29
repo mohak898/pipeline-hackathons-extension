@@ -1,0 +1,29 @@
+# Free uptime monitor. Checks the live site + database every 15 minutes.
+# A failed run makes GitHub email you (Settings → Notifications → Actions).
+# Optional: secret ALERT_WEBHOOK (a Discord/Slack webhook) for instant alerts.
+# Needs the secret DASHBOARD_URL, e.g. https://your-app.vercel.app
+name: Uptime
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check /api/health
+        env:
+          DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
+          ALERT_WEBHOOK: ${{ secrets.ALERT_WEBHOOK }}
+        run: |
+          if [ -z "$DASHBOARD_URL" ]; then echo "DASHBOARD_URL not set — skipping"; exit 0; fi
+          for i in 1 2 3; do
+            code=$(curl -s -o /tmp/h.json -w '%{http_code}' --max-time 20 "$DASHBOARD_URL/api/health" || echo 000)
+            if [ "$code" = "200" ]; then echo "OK"; cat /tmp/h.json; exit 0; fi
+            sleep 20
+          done
+          echo "DOWN: HTTP $code"; cat /tmp/h.json 2>/dev/null || true
+          if [ -n "$ALERT_WEBHOOK" ]; then
+            curl -s -H 'Content-Type: application/json' -d "{\"content\":\"🚨 Pipeline is DOWN (HTTP $code) — $DASHBOARD_URL\",\"text\":\"🚨 Pipeline is DOWN (HTTP $code) — $DASHBOARD_URL\"}" "$ALERT_WEBHOOK" || true
+          fi
+          exit 1

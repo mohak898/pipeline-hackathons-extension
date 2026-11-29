@@ -204,6 +204,8 @@ Back up `$DATA_DIR/db.json`. It holds everything.
 | `CRON_SECRET` | — | **Required** for `/api/cron/reminders` (it is disabled when unset) |
 | `PUBLIC_BASE_URL` | request host | Absolute URL used in sign-in links, the calendar feed and pairing codes |
 | `ADMIN_TOKEN` | — | Opens the owner console at `/admin` (capture health + field mappings). 12+ chars; disabled when unset |
+| `BACKUP_KEY` | — | Encrypts `/api/cron/backup` output (16+ chars). Backups are off when unset |
+| `TELEGRAM_BOT_TOKEN` · `TELEGRAM_BOT_USERNAME` · `TELEGRAM_WEBHOOK_SECRET` | — | Telegram reminders (optional) |
 | `NEXT_PUBLIC_EXTENSION_LINK` | GitHub README | Target of the landing page's *Get the extension* button |
 
 ## 9. Data model
@@ -280,6 +282,18 @@ Pro-only calls answer **402** with a friendly message, and the UI shows Pro badg
 **No payment provider yet.** When a team pays you (e.g. via UPI), open **`/admin` → Teams & demand** and set their plan to *Pro* or *Founding*, or give them **+7 days trial**. It takes effect immediately.
 
 **Founding Teams waitlist.** A card on Home asks what the team would pay (₹0/99/199/499/999+), team size, hackathons per semester, college and wanted features (`POST /api/w/:ws/waitlist`). `/admin` shows signups next to each workspace's real activity (members, active hackathons, actions in the last 7 days), so you can judge demand by usage rather than form answers alone.
+
+## 10e. Operations: uptime, backups, Telegram, phone sharing
+
+| What | How it works | Setup |
+|---|---|---|
+| **Health check** | `GET /api/health` writes and reads back a probe document; answers **503** if storage is broken. | none |
+| **Uptime monitor** | `.github/workflows/uptime.yml` checks `/api/health` every 15 min (3 tries). A failed run emails you; with `ALERT_WEBHOOK` it also pings Discord/Slack. | repo secrets `DASHBOARD_URL`, optional `ALERT_WEBHOOK` |
+| **Nightly backups** | `.github/workflows/backup.yml` calls `GET /api/cron/backup` (Bearer `CRON_SECRET`) and keeps the file as a 30-day artifact. The file is **AES-256-GCM encrypted** with `BACKUP_KEY`, so it's safe in a public repo. | `BACKUP_KEY` on Vercel (save it in a password manager too); repo secrets `DASHBOARD_URL`, `CRON_SECRET` |
+| **Restore** | Download the artifact from the Actions run, then `node scripts/restore-backup.mjs backup.json <BACKUP_KEY>` (dry run) and add `--apply` to write it into the configured `STORAGE`. It upserts by id and never deletes. `--out plain.json` decrypts to a file. | — |
+| **Team repo backup** | Project page → *Back up to your repo* creates a private export link; the team stores it as the `PIPELINE_EXPORT_URL` secret and commits the generated `pipeline-sync.yml`. Their repo then pulls `HACKATHON.md` hourly (`GET /api/export/project/:id/:key.md`). We never hold their GitHub tokens; setting it up again rotates the link. | per team, 2 minutes |
+| **Telegram reminders** (Pro) | Same reminders as Discord/Slack. Settings → Telegram → the lead adds the bot to the team group with a one-day `startgroup` link; the bot's `/start <code>` links the chat. Webhook calls are verified by Telegram's secret header. | create a bot with @BotFather; set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`; press *Connect Telegram webhook* on `/admin` |
+| **Share from phone** | The installed web app is a share target (`manifest.json` → `/add`). Sharing a link from Instagram, WhatsApp, LinkedIn… opens *Add hackathon* with the link already read. Works on Android (Chrome/Edge) once the app is installed; iOS doesn't support share targets for web apps. | install the app on the phone |
 
 ## 11. Roles & permissions
 

@@ -21,6 +21,7 @@ export default function SettingsPage() {
       <Extension />
       <Calendar />
       <Backup />
+      {isLead && <TelegramCard />}
       {isLead ? <Reminders /> : <section className="card p-5"><p className="font-semibold">Team reminders</p><p className="text-muted text-[13px] mt-1">{snap.workspace.settings?.webhookConfigured ? 'Deadline reminders are posted to the team’s Discord/Slack channel.' : 'Ask your lead to connect a Discord or Slack channel for deadline reminders.'}</p></section>}
       {isLead && <PublicShare />}
       <Danger me={me} />
@@ -173,6 +174,37 @@ function Backup() {
   return (
     <Card id="backup" title="Backup and panic kit" desc="Downloads the whole workspace (deadlines, registrations, tasks, ideas, projects, discussions) as a readable Markdown file plus a JSON copy. Works offline from this device’s saved copy. Grab one before a hackathon starts.">
       <button className="btn" onClick={() => exportPanicKit(snap)}><Icon name="archive" size={14} />Download backup</button>
+    </Card>
+  );
+}
+
+function TelegramCard() {
+  const { snap, api, toast } = useWorkspace();
+  const s = snap.workspace.settings || {};
+  const [link, setLink] = useState(null);
+  if (!snap.workspace.telegramAvailable) {
+    return <Card id="telegram" pro title="Telegram reminders" desc="Deadline reminders in your team’s Telegram group. Not switched on for this server yet: the owner needs to set up the Telegram bot (README → Telegram)." />;
+  }
+  return (
+    <Card id="telegram" pro title="Telegram reminders" desc="The same deadline reminders as Discord/Slack, posted to your team’s Telegram group. They name who still hasn’t registered.">
+      {s.telegramChatId ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="badge badge-green">Connected to {s.telegramChatTitle || 'your group'}</span>
+          <button className="btn btn-sm btn-danger" onClick={async () => { await api('DELETE', 'telegram'); toast('Telegram disconnected'); }}>Disconnect</button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <button className="btn btn-primary w-fit" onClick={async () => { try { setLink(await api('POST', 'telegram')); } catch { /* toast */ } }}>
+            <Icon name="send" size={14} />Add the bot to your Telegram group
+          </button>
+          {link && (
+            <div className="rounded-[10px] bg-surface-2 p-3 text-[13px] flex flex-col gap-2">
+              <p>Open this link on a device with Telegram, pick your team’s group and tap <b>Start</b>. This page updates once it’s linked (valid 24h).</p>
+              <div className="flex gap-2"><a className="btn btn-sm" href={link.url} target="_blank" rel="noopener noreferrer"><Icon name="external" size={13} />Open Telegram</a><CopyButton text={link.url} /></div>
+            </div>
+          )}
+        </div>
+      )}
     </Card>
   );
 }

@@ -137,6 +137,14 @@ export default function AdminPage() {
 
       <TeamsSection teams={teams} setPlan={setPlan} />
 
+      <section className="card p-5 flex flex-wrap items-center gap-3">
+        <div className="flex-1 min-w-[240px]">
+          <p className="font-semibold">Telegram bot</p>
+          <p className="text-muted text-[13px]">After setting TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME and TELEGRAM_WEBHOOK_SECRET on the server, connect the bot to this site once.</p>
+        </div>
+        <button className="btn" onClick={async () => { setMsg(''); setErr(''); try { const r = await call('POST', 'telegram/setup', {}); setMsg(`Telegram webhook set to ${r.url}`); } catch (e) { setErr(e.message); } }}>Connect Telegram webhook</button>
+      </section>
+
       <section className="card p-5 flex flex-col gap-3">
         <div>
           <p className="font-semibold">Field mappings <span className="badge ml-1">v{rules?.version || 0}</span></p>

@@ -298,7 +298,11 @@ export async function snapshot(ws, me, sinceRev) {
       plan: effectivePlan(ws),
       waitlist: waitlist ? { joinedAt: waitlist.createdAt, by: waitlist.memberId, price: waitlist.price } : null,
       inviteCode: lead ? ws.inviteCode : null,
-      settings: lead ? ws.settings : { reminderOffsets: ws.settings?.reminderOffsets, webhookConfigured: !!ws.settings?.webhookUrl },
+      settings: lead ? ws.settings : {
+        reminderOffsets: ws.settings?.reminderOffsets, webhookConfigured: !!ws.settings?.webhookUrl,
+        telegramChatTitle: ws.settings?.telegramChatId ? ws.settings.telegramChatTitle : null,
+      },
+      telegramAvailable: !!(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_BOT_USERNAME),
     },
     members: members.filter((m) => !m.removed).map(publicMember),
     hackathons: hackathons.sort(byTime('createdAt')),
@@ -707,3 +711,54 @@ export async function adminSetPlan(wsId, body) {
   await touch(ws.id);
   return effectivePlan({ ...ws, ...patch });
 }
+
+/* ------------------------------------------------------------------ */
+/*  Project → team's own GitHub repo (HACKATHON.md)                    */
+/* ------------------------------------------------------------------ */
+/** Creates (or rotates) the secret key a team's repo uses to pull its HACKATHON.md. */
+export async function createProjectExportKey(ws, me, projectId) {
+  const p = await loadIn('projects', ws, projectId);
+  if (!isLead(me) && p.createdBy !== me.id && !(p.memberIds || []).includes(me.id)) throw forbidden('Only the project’s team or the lead can set up repo backup');
+  const key = newSecret().replace(/[^A-Za-z0-9]/g, '').slice(0, 32);
+  await getDb().patch('projects', p.id, { exportKeyHash: hash(key) });
+  return { projectId: p.id, key };
+}
+
+export async function projectMarkdown(projectId, key) {
+  const db = getDb();
+  const p = await db.get('projects', projectId);
+  if (!p || !p.exportKeyHash || !key || !safeEqual(p.exportKeyHash, hash(key))) throw notFound('Unknown export link');
+  const [ws, members, tasks, messages, h] = await Promise.all([
+    db.get('workspaces', p.workspaceId), db.find('members', { workspaceId: p.workspaceId }),
+    db.find('tasks', { workspaceId: p.workspaceId, projectId: p.id }), db.find('messages', { workspaceId: p.workspaceId, threadType: 'project', threadId: p.id }),
+    p.hackathonId ? db.get('hackathons', p.hackathonId) : null,
+  ]);
+  const name = Object.fromEntries(members.map((m) => [m.id, m.name]));
+  const fmt = (iso) => (iso ? new Date(iso).toISOString().replace('T', ' ').slice(0, 16) + ' UTC' : '—');
+  const L = [`# ${p.name}`, '', `_Synced from Pipeline (${ws?.name || 'workspace'}) at ${fmt(new Date().toISOString())}. Edit it in Pipeline, not here._`, ''];
+  L.push(`**Status:** ${p.status}  `);
+  if (h) L.push(`**Hackathon:** ${h.name}${h.url ? ` (${h.url})` : ''}  `);
+  const team = (p.memberIds || []).map((id) => name[id]).filter(Boolean);
+  if (team.length) L.push(`**Team:** ${team.join(', ')}  `);
+  for (const [k, label] of [['repoUrl', 'Repo'], ['demoUrl', 'Demo'], ['pitchUrl', 'Pitch']]) if (p[k]) L.push(`**${label}:** ${p[k]}  `);
+  if (p.techStack?.length) L.push(`**Stack:** ${p.techStack.join(', ')}  `);
+  if (h) {
+    L.push('', '## Deadlines', '');
+    for (const [f, label] of [['registrationDeadline', 'Registration closes'], ['startTime', 'Hacking starts'], ['submissionDeadline', 'Submission due'], ['endTime', 'Event ends']]) if (h[f]) L.push(`- ${label}: ${fmt(h[f])}`);
+    for (const ms of h.milestones || []) if (ms.at) L.push(`- ${ms.label}: ${fmt(ms.at)}`);
+  }
+  if (p.description) L.push('', '## About', '', p.description);
+  if (tasks.length) {
+    L.push('', '## Tasks', '');
+    for (const st of ['doing', 'todo', 'done']) for (const t of tasks.filter((x) => x.status === st)) {
+      L.push(`- [${t.status === 'done' ? 'x' : ' '}] ${t.title}${t.assigneeId ? ` (${name[t.assigneeId] || '?'})` : ''}${t.dueAt ? `, due ${fmt(t.dueAt)}` : ''}${t.status === 'doing' ? ' **in progress**' : ''}`);
+    }
+  }
+  if (messages.length) {
+    L.push('', '## Discussion (latest 50)', '');
+    for (const m of messages.sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-50)) L.push(`- **${name[m.authorId] || '?'}** (${fmt(m.createdAt)}): ${m.body.replace(/\n/g, ' ')}`);
+  }
+  return L.join('\n') + '\n';
+}
+
+export const isLeadMember = (m) => isLead(m);

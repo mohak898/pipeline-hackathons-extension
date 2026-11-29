@@ -8,6 +8,8 @@ import { getDb } from './db.js';
 import { runReminders, buildIcs, sendWebhook } from './notify.js';
 import { unfurl } from './unfurl.js';
 import { effectivePlan } from '../shared/plan.js';
+import { dumpAll, encryptBackup, probeStorage } from './backup.js';
+import { createTelegramLink, disconnectTelegram, handleTelegramUpdate, setupTelegramWebhook } from './telegram.js';
 import { assertAdmin, getExtRules, healthReport, recordHealth, setExtRules } from './capture.js';
 
 const COOKIE_PREFIX = 'hpt_';
@@ -69,7 +71,17 @@ async function route(req, seg) {
   const [a, b, c, d] = seg;
 
   /* ---------- public ---------- */
-  if (a === 'health') return json({ ok: true, storage: process.env.STORAGE || 'file' });
+  if (a === 'health') {
+    let storageOk = false;
+    try { storageOk = await probeStorage(); } catch { storageOk = false; }
+    return json({ ok: storageOk, storage: process.env.STORAGE || 'file', at: new Date().toISOString() }, storageOk ? 200 : 503);
+  }
+  if (a === 'telegram' && b === 'webhook' && m === 'POST') {
+    return json(await handleTelegramUpdate(await body(req), req.headers.get('x-telegram-bot-api-secret-token')));
+  }
+  if (a === 'export' && b === 'project' && c && d && m === 'GET') {
+    return new Response(await svc.projectMarkdown(c, d.replace(/\.md$/, '')), { headers: { 'Content-Type': 'text/markdown; charset=utf-8', 'Cache-Control': 'no-store' } });
+  }
   if (a === 'workspaces' && m === 'POST') return authed(await svc.createWorkspace(await body(req)), req, 201);
   if (a === 'join' && b && m === 'GET') return json(await svc.joinInfo(b, url.searchParams.get('code')));
   if (a === 'join' && b && m === 'POST') return authed(await svc.joinWorkspace(b, await body(req)), req, 201);
@@ -85,10 +97,11 @@ async function route(req, seg) {
       headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': `inline; filename="${ws.id}.ics"` },
     });
   }
-  if (a === 'cron' && b === 'reminders') {
+  if (a === 'cron' && (b === 'reminders' || b === 'backup')) {
     const secret = process.env.CRON_SECRET;
     const given = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '') || url.searchParams.get('key');
     if (!secret || !given || !svc.safeEqual(secret, given)) return json({ error: 'Unauthorized' }, 401);
+    if (b === 'backup') return json(encryptBackup(await dumpAll()), 200, { 'Cache-Control': 'no-store' });
     return json({ report: await runReminders() });
   }
 
@@ -98,6 +111,7 @@ async function route(req, seg) {
     if (b === 'health' && m === 'GET') return json({ rows: await healthReport(Number(url.searchParams.get('days')) || 14) });
     if (b === 'rules' && m === 'GET') return json(await getExtRules());
     if (b === 'rules' && m === 'PUT') return json(await setExtRules(await body(req)));
+    if (b === 'telegram' && c === 'setup' && m === 'POST') return json(await setupTelegramWebhook(baseUrl(req)));
     if (b === 'workspaces' && !c && m === 'GET') return json({ workspaces: await svc.adminWorkspaces() });
     if (b === 'workspaces' && c && m === 'PATCH') return json(await svc.adminSetPlan(c, await body(req)));
     return json({ error: 'Unknown endpoint' }, 404);
@@ -152,6 +166,11 @@ async function route(req, seg) {
           return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(req, ws.id, '') });
         }
         break;
+      case 'telegram':
+        if (!svc.isLeadMember(me)) return json({ error: 'Only the team lead can connect Telegram' }, 403);
+        if (m === 'POST') return json(await createTelegramLink(ws));
+        if (m === 'DELETE') { await disconnectTelegram(ws); return json({ ok: true }); }
+        break;
       case 'waitlist':
         if (m === 'POST') return json(await svc.joinWaitlist(ws, me, p), 201);
         break;
@@ -199,6 +218,11 @@ async function route(req, seg) {
         if (c === 'announcements' && m === 'POST' && id && seg[4] === 'ack') return json(await svc.ackAnnouncement(ws, me, id));
       // falls through
       case 'projects':
+        if (c === 'projects' && m === 'POST' && id && seg[4] === 'export-key') {
+          const r = await svc.createProjectExportKey(ws, me, id);
+          return json({ ...r, url: `${baseUrl(req)}/api/export/project/${r.projectId}/${r.key}.md` });
+        }
+      // falls through
       case 'tasks':
         if (m === 'POST' && !id) return json(await svc.createEntity(ws, me, c, p), 201);
         if (m === 'PATCH' && id) return json(await svc.updateEntity(ws, me, c, id, p));

@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Field, Icon, Modal } from '@/components/ui';
 import { useWorkspace } from '@/lib/client/workspace';
 import { fromLocalInput, toLocalInput } from '@/lib/client/format';
@@ -27,10 +27,10 @@ function toForm(h = {}) {
  * read the page (JSON-LD, meta tags, keyword dates) so teammates without the
  * extension can add hackathons from ANY website in two clicks.
  */
-export default function HackathonForm({ open, onClose, hackathon, onSaved }) {
+export default function HackathonForm({ open, onClose, hackathon, onSaved, initialUrl = '' }) {
   const { api, toast } = useWorkspace();
   const editing = !!hackathon;
-  const [f, setF] = useState(() => toForm(hackathon));
+  const [f, setF] = useState(() => ({ ...toForm(hackathon), ...(initialUrl && !hackathon ? { url: initialUrl } : {}) }));
   const [registerSelf, setRegisterSelf] = useState(false);
   const [busy, setBusy] = useState(false);
   const [fetching, setFetching] = useState(false);
@@ -68,6 +68,13 @@ export default function HackathonForm({ open, onClose, hackathon, onSaved }) {
     } catch { /* toast shown */ }
     setFetching(false);
   }
+
+  // Shared from another app: read the link straight away.
+  const autoFetched = useRef(false);
+  useEffect(() => {
+    if (initialUrl && !hackathon && !autoFetched.current) { autoFetched.current = true; fetchDetails(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function save(e) {
     e.preventDefault();

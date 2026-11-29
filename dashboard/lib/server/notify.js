@@ -5,6 +5,7 @@
  */
 import { getDb } from './db.js';
 import { effectivePlan } from '../shared/plan.js';
+import { sendTelegram, telegramConfigured } from './telegram.js';
 import { dueReminders, hackathonDeadlines, REMINDER_OFFSETS_H } from '../shared/model.js';
 
 export async function sendWebhook(webhookUrl, text) {
@@ -20,7 +21,8 @@ export async function runReminders(nowMs = Date.now()) {
   const report = [];
   for (const ws of workspaces) {
     const hook = ws.settings?.webhookUrl;
-    if (!hook || !effectivePlan(ws).isPro) continue;
+    const tgChat = telegramConfigured() ? ws.settings?.telegramChatId : null;
+    if ((!hook && !tgChat) || !effectivePlan(ws).isPro) continue;
     const [hackathons, members, sentDocs] = await Promise.all([
       db.find('hackathons', { workspaceId: ws.id }),
       db.find('members', { workspaceId: ws.id }),
@@ -30,8 +32,10 @@ export async function runReminders(nowMs = Date.now()) {
     const due = dueReminders({ hackathons, members: members.filter((m) => !m.removed) }, sent, nowMs, ws.settings?.reminderOffsets?.length ? ws.settings.reminderOffsets : REMINDER_OFFSETS_H);
     if (!due.length) continue;
     const text = due.map((r) => r.text).join('\n\n');
+    // Delivered if ANY channel took it (so one broken channel can't cause repeats on the other)
     let ok = false;
-    try { ok = await sendWebhook(hook, text.slice(0, 1900)); } catch { ok = false; }
+    if (hook) { try { ok = (await sendWebhook(hook, text.slice(0, 1900))) || ok; } catch { /* next channel */ } }
+    if (tgChat) { try { ok = (await sendTelegram(tgChat, text)) || ok; } catch { /* ignore */ } }
     if (ok) {
       for (const r of due) {
         await db.put('sentReminders', { id: `${ws.id}:${r.id}`.replace(/[/]/g, '_'), workspaceId: ws.id, reminderId: r.id, sentAt: new Date(nowMs).toISOString() });
