@@ -60,7 +60,10 @@ export default function Home() {
             <img src="/icons/icon-48.png" alt="" width={26} height={26} className="rounded-md" />
             Pipeline
           </Link>
-          <a href={EXTENSION_LINK} className="btn btn-sm"><Icon name="puzzle" size={14} />Get the extension</a>
+          <div className="flex items-center gap-1.5">
+            <Link href="/explore" className="btn btn-sm btn-ghost">Explore hackathons</Link>
+            <a href={EXTENSION_LINK} className="btn btn-sm"><Icon name="puzzle" size={14} />Get the extension</a>
+          </div>
         </div>
       </nav>
 

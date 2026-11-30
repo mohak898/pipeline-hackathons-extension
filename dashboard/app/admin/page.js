@@ -19,6 +19,7 @@ export default function AdminPage() {
   const [authed, setAuthed] = useState(false);
   const [rows, setRows] = useState([]);
   const [teams, setTeams] = useState([]);
+  const [mod, setMod] = useState(null);
   const [rules, setRules] = useState(null);
   const [draft, setDraft] = useState('');
   const [msg, setMsg] = useState('');
@@ -39,6 +40,7 @@ export default function AdminPage() {
     try {
       const [h, r, t] = await Promise.all([call('GET', 'health?days=14', null, tok), call('GET', 'rules', null, tok), call('GET', 'workspaces', null, tok)]);
       setRows(h.rows); setRules(r); setTeams(t.workspaces);
+      setMod(await call('GET', 'moderation', null, tok));
       setDraft(JSON.stringify({ platforms: r.platforms }, null, 2));
       setAuthed(true);
       try { sessionStorage.setItem('hpt_admin', tok); } catch { /* ignore */ }
@@ -137,6 +139,8 @@ export default function AdminPage() {
 
       <TeamsSection teams={teams} setPlan={setPlan} />
 
+      <Moderation mod={mod} act={async (b) => { setErr(''); try { await call('POST', 'moderate', b); await load(); } catch (e) { setErr(e.message); } }} />
+
       <section className="card p-5 flex flex-wrap items-center gap-3">
         <div className="flex-1 min-w-[240px]">
           <p className="font-semibold">Telegram bot</p>
@@ -216,6 +220,51 @@ function TeamsSection({ teams, setPlan }) {
           </table>
         </div>
       )}
+    </section>
+  );
+}
+
+function Moderation({ mod, act }) {
+  if (!mod) return null;
+  const empty = !mod.pendingFeed.length && !mod.takedowns.length && !mod.reports.length;
+  return (
+    <section className="flex flex-col gap-3">
+      <p className="section-title">Moderation <span className="normal-case font-normal">· {mod.liveFeed} live on Explore</span></p>
+      {empty && <p className="text-muted text-[13px]">Nothing waiting. Organiser listings, takedown requests and user reports show up here.</p>}
+      {mod.pendingFeed.map((x) => (
+        <div key={x.id} className="card p-4 flex flex-wrap items-center gap-3">
+          <div className="flex-1 min-w-[220px]">
+            <p className="font-semibold">{x.name} <span className="badge ml-1">Organiser listing</span></p>
+            <p className="text-[12.5px] text-muted break-all">{x.url} · {x.contactEmail}{x.organizer ? ` · ${x.organizer}` : ''}</p>
+          </div>
+          <button className="btn btn-sm btn-primary" onClick={() => act({ kind: 'feed', id: x.id, action: 'live' })}>Approve</button>
+          <button className="btn btn-sm" onClick={() => act({ kind: 'feed', id: x.id, action: 'hidden' })}>Reject</button>
+        </div>
+      ))}
+      {mod.takedowns.map((t) => {
+        const slug = (t.target.match(/\/h\/([^/?#]+)/) || [])[1];
+        return (
+          <div key={t.id} className="card p-4 flex flex-wrap items-center gap-3 urgency-soon">
+            <div className="flex-1 min-w-[220px]">
+              <p className="font-semibold">Takedown request <span className="text-faint font-normal text-[12px]">from {t.email}</span></p>
+              <p className="text-[12.5px] text-muted break-all">{t.target}</p>
+              {t.reason && <p className="text-[12.5px] mt-1">“{t.reason}”</p>}
+            </div>
+            {slug && <button className="btn btn-sm btn-danger" onClick={() => act({ kind: 'takedown', id: t.id, action: 'hide', feedId: slug })}>Hide listing</button>}
+            <button className="btn btn-sm" onClick={() => act({ kind: 'takedown', id: t.id, action: 'dismiss' })}>Dismiss</button>
+          </div>
+        );
+      })}
+      {mod.reports.map((r) => (
+        <div key={r.id} className="card p-4 flex flex-wrap items-center gap-3">
+          <div className="flex-1 min-w-[220px]">
+            <p className="font-semibold">Report: {r.targetType} <span className="mono text-[11px] text-faint">{r.targetId}</span></p>
+            {r.reason && <p className="text-[12.5px] text-muted">“{r.reason}”</p>}
+          </div>
+          <button className="btn btn-sm btn-danger" onClick={() => act({ kind: 'report', id: r.id, action: 'remove' })}>Remove content</button>
+          <button className="btn btn-sm" onClick={() => act({ kind: 'report', id: r.id, action: 'dismiss' })}>Dismiss</button>
+        </div>
+      ))}
     </section>
   );
 }

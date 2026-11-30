@@ -295,6 +295,22 @@ Pro-only calls answer **402** with a friendly message, and the UI shows Pro badg
 | **Telegram reminders** (Pro) | Same reminders as Discord/Slack. Settings → Telegram → the lead adds the bot to the team group with a one-day `startgroup` link; the bot's `/start <code>` links the chat. Webhook calls are verified by Telegram's secret header. | create a bot with @BotFather; set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`; press *Connect Telegram webhook* on `/admin` |
 | **Share from phone** | The installed web app is a share target (`manifest.json` → `/add`). Sharing a link from Instagram, WhatsApp, LinkedIn… opens *Add hackathon* with the link already read. Works on Android (Chrome/Edge) once the app is installed; iOS doesn't support share targets for web apps. | install the app on the phone |
 
+## 10f. Community: profiles, Match Room, help, colleges, Explore
+
+All server logic is in `dashboard/lib/server/community.js`. Workspace-signed routes live under `/api/w/:ws/c/*`, public ones under `/api/public/*`. The UI is **Community** in the sidebar (`app/w/[ws]/community`, `components/community/*`).
+
+| Feature | How it works | Free vs Pro |
+|---|---|---|
+| **Hacker profile** | One per member: handle, headline, college, city, up to 4 roles, skills, up to 3 prompts (Hinge-style), goal, links. **No photos.** 18+ is required for the team finder. | Free |
+| **Hackathon CV** `/u/<handle>` | Opt-in public page: finished hackathons (registered, on a project, or joined via the Match Room), wins, finals, shipped projects, people helped. `/u/<handle>/card` is a 1200×630 PNG for LinkedIn/X (also used as the page's preview image). | Free |
+| **Team finder** | Leads post **open seats** per hackathon (roles × count, pitch). Hackers swipe on teams; leads swipe on hackers whose roles fit. Same college ranks first, responsive people rank higher. Report hides a card for you and queues it for review. | Free: 20 "Interested" a day (passing is unlimited). Pro: unlimited, plus **see who liked you** |
+| **Match Room** | A mutual like opens a room: profile + pitch, a **10-message** intro chat, and a timer (24 h, or shorter before registration closes). Both must accept. On join, the hacker becomes a **hackathon guest** in the team workspace: they see only that hackathon's board, projects, tasks, ideas and threads, can't add hackathons or use the general chat, until the lead clicks **Make full member**. A full seat closes the other rooms for that role; accepting one team declines the hacker's other rooms for the same hackathon. An expired room counts against the side that didn't respond. | Free |
+| **Help** | Ask your **own college** (unlimited) or **all colleges**. Replies are free for everyone; the asker marks the answer that solved it, which adds to the helper's "People helped" on their CV. | Free: 3 all-college requests a month. Pro: unlimited plus 48 h boost |
+| **College board** | Per month: hackathons submitted and projects shipped by **opted-in teams**, grouped by college. Top 10 plus your own college's line; first-time teams and wins are celebrated; no bottom ranks, no individual ranks, resets monthly. Leads set the college and opt in on the Colleges tab. | Free |
+| **Explore** `/explore`, `/h/<slug>` | Public feed of **facts only**: name, dates, mode, location, prize, link. Workspace members share a hackathon with **Share on Explore** (never automatic). Organisers submit at `/submit`; those wait for approval in `/admin`. Each page links out ("Register on Unstop") and offers "Add to my team's pipeline". Removal requests go through `/takedown` and appear in `/admin`. | Free |
+
+**Owner moderation (`/admin`):** approve or reject organiser listings, act on takedown requests (hide the listing), and act on user reports (remove profile, close post or hide help request).
+
 ## 11. Roles & permissions
 
 | Action | Member | Co-lead (admin) | Leader |
@@ -354,6 +370,9 @@ All endpoints live under `/api`. JSON in, JSON out.
 | `GET /ext/rules` · `POST /ext/health {events[]}` | Bearer device token | Field-mapping overrides · anonymous capture-health events |
 | `GET /admin/health?days=14` · `GET/PUT /admin/rules` | Bearer `ADMIN_TOKEN` | Owner console data |
 | `GET /admin/workspaces` · `PATCH /admin/workspaces/:id {plan?, extendTrialDays?}` | Bearer `ADMIN_TOKEN` | Teams, activity, waitlist; set plans |
+| `GET /admin/moderation` · `POST /admin/moderate {kind, id, action}` | Bearer `ADMIN_TOKEN` | Organiser listings, takedowns, reports |
+| `/w/:ws/c/…` (overview, profile, posts, deck, swipe, offers, liked-me, help, replies, colleges, board-settings, publish, report) | cookie | Community features (see §10f) |
+| `GET /public/cv/:handle` · `GET /public/feed` · `GET /public/feed/:id` · `POST /public/feed-submit` · `POST /public/takedown` | — | Public CV, Explore feed, organiser submissions, takedowns |
 | `POST /w/:ws/waitlist {price, teamSize, perSemester?, college?, wants[], note?}` | cookie | Join Founding Teams |
 
 ## 14. Testing

@@ -82,3 +82,10 @@ export const PLATFORM_META = {
 export function initials(name) {
   return String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
 }
+
+/** Display label for team-finder roles ("ml / ai" → "ML / AI"). */
+const ROLE_LABELS = {
+  frontend: 'Frontend', backend: 'Backend', fullstack: 'Full-stack', mobile: 'Mobile', 'ml / ai': 'ML / AI', data: 'Data',
+  design: 'Design', 'pitch / product': 'Pitch / Product', hardware: 'Hardware', web3: 'Web3', devops: 'DevOps', security: 'Security',
+};
+export const roleLabel = (r) => ROLE_LABELS[r] || r;

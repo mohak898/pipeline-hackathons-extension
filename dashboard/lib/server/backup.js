@@ -19,6 +19,7 @@ import { HttpError } from './service.js';
 export const COLLECTIONS = [
   'workspaces', 'members', 'sessions', 'loginLinks', 'devices', 'hackathons', 'projects', 'tasks', 'ideas',
   'messages', 'announcements', 'activity', 'sentReminders', 'waitlist', 'captureHealth', 'config', 'telegramLinks',
+  'profiles', 'teamPosts', 'likes', 'offers', 'helpRequests', 'helpReplies', 'feedItems', 'feedLog', 'takedowns', 'reports',
 ];
 
 function keyFrom(secret, salt) {

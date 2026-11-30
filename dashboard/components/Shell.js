@@ -13,6 +13,7 @@ const NAV = [
   ['/projects', 'Projects', 'folder'],
   ['/ideas', 'Ideas', 'bulb'],
   ['/chat', 'Chat', 'chat'],
+  ['/community', 'Community', 'sparkle'],
   ['/team', 'Team', 'users'],
   ['/settings', 'Settings', 'settings'],
 ];
@@ -97,7 +98,7 @@ function Frame({ children }) {
       </div>
 
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface/95 backdrop-blur border-t border-line grid grid-cols-6 h-16 pb-[env(safe-area-inset-bottom)]">
-        {NAV.filter(([, l]) => l !== 'Settings').map(([href, label, icon]) => (
+        {NAV.filter(([, l]) => !['Settings', 'Ideas'].includes(l)).map(([href, label, icon]) => (
           <Link key={label} href={base + href} aria-current={isActive(href) ? 'page' : undefined}
             className={`flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium ${isActive(href) ? 'text-accent' : 'text-muted'}`}>
             <span className="relative"><Icon name={icon} size={19} />{href === '' && urgent > 0 && <span className="absolute -top-1 -right-1.5 w-2 h-2 rounded-full bg-danger" />}</span>

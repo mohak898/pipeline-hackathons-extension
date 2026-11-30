@@ -139,7 +139,7 @@ function announcementFields(b) {
 /* ------------------------------------------------------------------ */
 /*  workspace / membership                                             */
 /* ------------------------------------------------------------------ */
-const publicMember = (m) => ({ id: m.id, name: m.name, role: m.role, color: m.color, joinedAt: m.createdAt, lastSeenAt: m.lastSeenAt || null });
+const publicMember = (m) => ({ id: m.id, name: m.name, role: m.role, color: m.color, joinedAt: m.createdAt, lastSeenAt: m.lastSeenAt || null, scope: m.scope || null });
 
 async function touch(wsId) {
   await getDb().patch('workspaces', wsId, { rev: `${Date.now()}-${newId(4)}` });
@@ -288,6 +288,19 @@ export async function snapshot(ws, me, sinceRev) {
   ]);
   const lead = isLead(me);
   const byTime = (k) => (a, b) => String(a[k]).localeCompare(String(b[k]));
+  // Match Room guests see only the hackathon they joined for.
+  const scopeId = me.scope?.hackathonId;
+  if (scopeId) {
+    const keep = (list, fn) => list.splice(0, list.length, ...list.filter(fn));
+    keep(hackathons, (h) => h.id === scopeId);
+    keep(projects, (x) => x.hackathonId === scopeId);
+    const pids = new Set(projects.map((x) => x.id));
+    keep(tasks, (t) => t.hackathonId === scopeId || pids.has(t.projectId));
+    keep(ideas, (i) => i.hackathonId === scopeId);
+    keep(messages, (x) => (x.threadType === 'hackathon' && x.threadId === scopeId) || (x.threadType === 'project' && pids.has(x.threadId)));
+    keep(announcements, (a) => a.hackathonId === scopeId || (Array.isArray(a.audience) && a.audience.includes(me.id)));
+    keep(activity, () => false);
+  }
   return {
     rev: ws.rev,
     me: publicMember(me),
@@ -345,7 +358,12 @@ async function assertActiveRoom(ws, exceptId = null) {
  * Create OR merge. Used by the dashboard ("Add hackathon") and the extension
  * (auto capture) so that both paths share one dedup rule.
  */
+function assertNotGuest(me, what = 'do that') {
+  if (me.scope?.hackathonId) throw forbidden(`Hackathon guests can’t ${what}. Ask the team lead to make you a full member.`);
+}
+
 export async function upsertHackathon(ws, me, body, { source = 'manual', registerSelf = false } = {}) {
+  assertNotGuest(me, 'add hackathons');
   const { extId, ...f } = hackathonFields(body);
   if (!f.name) throw bad('Hackathon name is required');
   const candidate = {
@@ -393,6 +411,7 @@ async function loadIn(coll, ws, id) {
 }
 
 export async function updateHackathon(ws, me, id, body) {
+  if (me.scope?.hackathonId && me.scope.hackathonId !== id) throw notFound();
   const h = await loadIn('hackathons', ws, id);
   const { extId: _ignored, ...f } = hackathonFields(body);
   if (f.url) { f.url = normalizeUrl(f.url); f.key = canonicalKey(f.url); f.platform = f.platform || detectPlatform(f.url); }
@@ -516,6 +535,7 @@ export async function ackAnnouncement(ws, me, id) {
 }
 
 export async function postMessage(ws, me, body) {
+  if (me.scope?.hackathonId && (body.threadType || 'general') === 'general') assertNotGuest(me, 'post in the general team chat');
   const text = str(body.body, 4000);
   if (!text) throw bad('Message is empty');
   const threadType = oneOf(body.threadType || 'general', ['general', 'hackathon', 'project', 'idea'], 'thread');
@@ -550,6 +570,11 @@ export async function updateMember(ws, me, id, body) {
       throw bad('Hand leadership to someone else first');
     }
     patch.role = role;
+  }
+  if (body.scope === null && m.scope) {
+    if (!isLead(me)) throw forbidden();
+    patch.scope = null;
+    await log(ws, me, 'role', { type: 'member', id }, `made ${m.name} a full member`);
   }
   const next = await getDb().patch('members', id, patch);
   await touch(ws.id);
@@ -599,7 +624,7 @@ export async function updateWorkspace(ws, me, body) {
 export async function deleteWorkspace(ws, me) {
   if (me.role !== 'leader') throw forbidden('Only the leader can delete the workspace');
   const db = getDb();
-  for (const c of ['members', 'sessions', 'devices', 'hackathons', 'projects', 'tasks', 'ideas', 'messages', 'announcements', 'activity', 'sentReminders', 'loginLinks', 'idempotency', 'telegramLinks']) {
+  for (const c of ['members', 'sessions', 'devices', 'hackathons', 'projects', 'tasks', 'ideas', 'messages', 'announcements', 'activity', 'sentReminders', 'loginLinks', 'idempotency', 'telegramLinks', 'profiles', 'teamPosts', 'helpRequests', 'helpReplies', 'feedLog']) {
     for (const d of await db.find(c, { workspaceId: ws.id })) await db.del(c, d.id);
   }
   await db.del('waitlist', ws.id);
@@ -763,3 +788,6 @@ export async function projectMarkdown(projectId, key) {
 }
 
 export const isLeadMember = (m) => isLead(m);
+
+/* Shared with lib/server/community.js */
+export { log as logActivity, touch as touchWorkspace, publicMember };

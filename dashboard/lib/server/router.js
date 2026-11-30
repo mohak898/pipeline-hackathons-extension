@@ -10,6 +10,7 @@ import { unfurl } from './unfurl.js';
 import { effectivePlan } from '../shared/plan.js';
 import { dumpAll, encryptBackup, probeStorage } from './backup.js';
 import { createTelegramLink, disconnectTelegram, handleTelegramUpdate, setupTelegramWebhook } from './telegram.js';
+import * as community from './community.js';
 import { assertAdmin, getExtRules, healthReport, recordHealth, setExtRules } from './capture.js';
 
 const COOKIE_PREFIX = 'hpt_';
@@ -109,6 +110,14 @@ async function route(req, seg) {
   if (a === 'join' && b && m === 'GET') return json(await svc.joinInfo(b, url.searchParams.get('code')));
   if (a === 'join' && b && m === 'POST') return authed(await svc.joinWorkspace(b, await body(req)), req, 201);
   if (a === 'login' && m === 'POST') return authed(await svc.redeemLoginLink((await body(req)).code), req);
+  if (a === 'public' && b === 'cv' && c && m === 'GET') return json(await community.hackathonCv(c));
+  if (a === 'public' && b === 'feed' && !c && m === 'GET') {
+    const q = url.searchParams;
+    return json({ items: await community.listFeed({ q: q.get('q') || '', mode: q.get('mode') || '', platform: q.get('platform') || '', past: q.get('past') === '1' }) });
+  }
+  if (a === 'public' && b === 'feed' && c && m === 'GET') return json(await community.feedItem(c));
+  if (a === 'public' && b === 'feed-submit' && m === 'POST') return json(await community.submitToFeed(await body(req)), 201);
+  if (a === 'public' && b === 'takedown' && m === 'POST') return json(await community.requestTakedown(await body(req)), 201);
   if (a === 'public' && b && m === 'GET') return json(await svc.publicTimeline(b));
   if (a === 'cal' && b && c && m === 'GET') {
     const ws = await svc.getWorkspace(b);
@@ -135,6 +144,8 @@ async function route(req, seg) {
     if (b === 'rules' && m === 'GET') return json(await getExtRules());
     if (b === 'rules' && m === 'PUT') return json(await setExtRules(await body(req)));
     if (b === 'telegram' && c === 'setup' && m === 'POST') return json(await setupTelegramWebhook(baseUrl(req)));
+    if (b === 'moderation' && m === 'GET') return json(await community.moderationQueue());
+    if (b === 'moderate' && m === 'POST') return json(await community.moderate(await body(req)));
     if (b === 'workspaces' && !c && m === 'GET') return json({ workspaces: await svc.adminWorkspaces() });
     if (b === 'workspaces' && c && m === 'PATCH') return json(await svc.adminSetPlan(c, await body(req)));
     return json({ error: 'Unknown endpoint' }, 404);
@@ -189,6 +200,7 @@ async function route(req, seg) {
           return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(req, ws.id, '') });
         }
         break;
+      case 'c': return json(await communityRoute(ws, me, m, seg.slice(3), p, url));
       case 'telegram':
         if (!svc.isLeadMember(me)) return json({ error: 'Only the team lead can connect Telegram' }, 403);
         if (m === 'POST') return json(await createTelegramLink(ws));
@@ -255,4 +267,32 @@ async function route(req, seg) {
     }
   }
   return json({ error: 'Unknown endpoint' }, 404);
+}
+
+/** /api/w/:ws/c/... — community features, signed in through the workspace. */
+async function communityRoute(ws, me, m, seg, p, url) {
+  const [x, y, z] = seg;
+  const q = url.searchParams;
+  if (x === 'overview' && m === 'GET') return community.overview(ws, me);
+  if (x === 'profile' && m === 'PUT') return community.saveProfile(ws, me, p);
+  if (x === 'posts' && !y && m === 'POST') return community.createTeamPost(ws, me, p);
+  if (x === 'posts' && y && z === 'close' && m === 'POST') { await community.closeTeamPost(ws, me, y); return { ok: true }; }
+  if (x === 'posts' && y && z === 'deck' && m === 'GET') return { items: await community.hackerDeck(ws, me, y) };
+  if (x === 'deck' && m === 'GET') return { items: await community.teamDeck(ws, me, { hackathon: q.get('hackathon') || '', role: q.get('role') || '' }) };
+  if (x === 'swipe' && m === 'POST') return community.swipe(ws, me, p);
+  if (x === 'offers' && !y && m === 'GET') return { items: await community.myOffers(ws, me) };
+  if (x === 'offers' && y && z === 'message' && m === 'POST') return community.offerMessage(ws, me, y, p.body);
+  if (x === 'offers' && y && z === 'accept' && m === 'POST') return community.offerDecision(ws, me, y, true);
+  if (x === 'offers' && y && z === 'decline' && m === 'POST') return community.offerDecision(ws, me, y, false);
+  if (x === 'liked-me' && m === 'GET') return community.likedMe(ws, me);
+  if (x === 'help' && !y && m === 'GET') return community.listHelp(ws, me, q.get('scope') || 'college');
+  if (x === 'help' && !y && m === 'POST') return community.postHelp(ws, me, p);
+  if (x === 'help' && y && !z && m === 'GET') return community.helpThread(ws, me, y);
+  if (x === 'help' && y && z === 'replies' && m === 'POST') return community.replyHelp(ws, me, y, p);
+  if (x === 'replies' && y && z === 'helpful' && m === 'POST') return community.markHelpful(ws, me, y);
+  if (x === 'colleges' && m === 'GET') return community.collegeBoard(ws, q.get('month') || undefined);
+  if (x === 'board-settings' && m === 'PATCH') return community.boardSettings(ws, me, p);
+  if (x === 'publish' && y && m === 'POST') return community.publishToFeed(ws, me, y);
+  if (x === 'report' && m === 'POST') return community.report(ws, me, p);
+  throw new HttpError(404, 'Unknown endpoint');
 }

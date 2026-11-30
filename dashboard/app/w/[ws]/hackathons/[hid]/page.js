@@ -131,6 +131,13 @@ export default function HackathonDetail() {
           )}
 
           <section className="card p-4 flex flex-col gap-2">
+            {!me.scope && <Link className="btn" href={`/w/${wsId}/community?tab=finder`}><Icon name="users" size={14} />Find teammates</Link>}
+            {!me.scope && h.url && (h.feedId
+              ? <a className="btn" href={`/h/${h.feedId}`} target="_blank" rel="noopener noreferrer"><Icon name="external" size={14} />View on Explore</a>
+              : <button className="btn" title="Shares only the name, dates and link. Never your team or plans." onClick={async () => {
+                if (!confirm('Share this hackathon’s public facts (name, dates, link) on the Explore page? Your team, notes and plans stay private.')) return;
+                try { const r = await api('POST', `c/publish/${h.id}`, {}); if (r?.item) toast(r.created ? 'Shared on Explore' : 'Already listed. Dates updated.'); } catch { /* toast */ }
+              }}><Icon name="link" size={14} />Share on Explore</button>)}
             <button className="btn" onClick={() => api('PATCH', `hackathons/${h.id}`, { archived: !h.archived })}><Icon name="archive" size={14} />{h.archived ? 'Unarchive' : 'Archive'}</button>
             {h.stage === 'done' && (
               <select className="input" value={h.result || 'none'} onChange={(e) => api('PATCH', `hackathons/${h.id}`, { result: e.target.value })} aria-label="Result">

@@ -50,7 +50,7 @@ export default function TeamPage() {
               <div className="min-w-0 flex-1">
                 <p className="font-semibold">{m.name}{m.id === me.id && <span className="text-faint font-normal"> (you)</span>}</p>
                 <p className="text-[12.5px] text-muted">
-                  {ROLE_LABEL[m.role]} · registered {regs}/{active.length} active · {openTasks} open task{openTasks === 1 ? '' : 's'} · seen <TimeAgo at={m.lastSeenAt} />
+                  {m.scope ? <span className="badge badge-blue mr-1">Hackathon guest</span> : null}{ROLE_LABEL[m.role]} · registered {regs}/{active.length} active · {openTasks} open task{openTasks === 1 ? '' : 's'} · seen <TimeAgo at={m.lastSeenAt} />
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -61,6 +61,7 @@ export default function TeamPage() {
                     {me.role === 'leader' && <option value="leader">Make team lead</option>}
                   </select>
                 )}
+                {isLead && m.scope && <button className="btn btn-sm" onClick={() => api('PATCH', `members/${m.id}`, { scope: null })}>Make full member</button>}
                 {(m.id === me.id || isLead) && <button className="btn btn-sm" onClick={() => signInLink(m.id)}>{m.id === me.id ? 'Sign in on another device' : 'Sign-in link'}</button>}
                 {isLead && m.id !== me.id && m.role !== 'leader' && (
                   <button className="btn btn-sm btn-danger" onClick={() => confirm(`Remove ${m.name} from the team?`) && api('DELETE', `members/${m.id}`)}>Remove</button>
