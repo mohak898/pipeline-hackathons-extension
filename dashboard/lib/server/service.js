@@ -599,9 +599,10 @@ export async function updateWorkspace(ws, me, body) {
 export async function deleteWorkspace(ws, me) {
   if (me.role !== 'leader') throw forbidden('Only the leader can delete the workspace');
   const db = getDb();
-  for (const c of ['members', 'sessions', 'devices', 'hackathons', 'projects', 'tasks', 'ideas', 'messages', 'announcements', 'activity', 'sentReminders', 'loginLinks']) {
+  for (const c of ['members', 'sessions', 'devices', 'hackathons', 'projects', 'tasks', 'ideas', 'messages', 'announcements', 'activity', 'sentReminders', 'loginLinks', 'idempotency', 'telegramLinks']) {
     for (const d of await db.find(c, { workspaceId: ws.id })) await db.del(c, d.id);
   }
+  await db.del('waitlist', ws.id);
   await db.del('workspaces', ws.id);
 }
 

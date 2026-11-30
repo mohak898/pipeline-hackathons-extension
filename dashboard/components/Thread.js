@@ -6,15 +6,17 @@ import { Avatar, Icon, RichText, TimeAgo } from '@/components/ui';
 
 /** Discussion thread. threadType: general | hackathon | project | idea */
 export default function Thread({ threadType = 'general', threadId = 'general', tall = false, placeholder = 'Write a message…' }) {
-  const { snap, api, memberById, me, isLead, outbox } = useWorkspace();
+  const { snap, api, memberById, me, isLead, outbox, inflight } = useWorkspace();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const endRef = useRef(null);
   const sent = snap.messages.filter((m) => m.threadType === threadType && m.threadId === threadId);
   // Messages typed while offline: shown right away, marked as waiting to sync.
-  const pending = (outbox || [])
-    .filter((j) => j.method === 'POST' && j.path === 'messages' && (j.body?.threadType || 'general') === threadType && (j.body?.threadId || 'general') === threadId)
-    .map((j) => ({ id: `pending-${j.id}`, body: j.body.body, authorId: me.id, createdAt: j.at, isPending: true }));
+  const isMine = (j) => j.method === 'POST' && j.path === 'messages' && (j.body?.threadType || 'general') === threadType && (j.body?.threadId || 'general') === threadId;
+  const pending = [
+    ...(inflight || []).filter(isMine).map((j) => ({ id: `sending-${j.id}`, body: j.body.body, authorId: me.id, createdAt: j.at, isPending: true, isSending: true })),
+    ...(outbox || []).filter(isMine).map((j) => ({ id: `pending-${j.id}`, body: j.body.body, authorId: me.id, createdAt: j.at, isPending: true })),
+  ];
   const msgs = [...sent, ...pending];
 
   useEffect(() => { endRef.current?.scrollIntoView({ block: 'nearest' }); }, [msgs.length]);
@@ -40,7 +42,7 @@ export default function Thread({ threadType = 'general', threadId = 'general', t
               <div className="min-w-0 flex-1">
                 {!grouped && <p className="text-[12.5px]"><span className="font-semibold">{who?.name || 'Former member'}</span> <span className="text-faint"><TimeAgo at={m.createdAt} /></span></p>}
                 <RichText text={m.body} className={`text-[13.5px] ${m.isPending ? 'opacity-60' : ''}`} />
-                {m.isPending && <p className="text-[11px] text-warn">Waiting to sync…</p>}
+                {m.isPending && <p className={`text-[11px] ${m.isSending ? 'text-faint' : 'text-warn'}`}>{m.isSending ? 'Sending…' : 'Waiting to sync…'}</p>}
               </div>
               {!m.isPending && (m.authorId === me.id || isLead) && (
                 <button className="btn btn-ghost btn-sm btn-icon opacity-0 group-hover:opacity-100 focus:opacity-100" title="Delete" onClick={() => api('DELETE', `messages/${m.id}`)}><Icon name="trash" size={13} /></button>

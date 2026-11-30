@@ -122,10 +122,16 @@ function firestoreAdapter() {
     async put(c, doc) { await (await db()).collection(c).doc(doc.id).set(strip(doc)); return doc; },
     async patch(c, id, partial) {
       const ref = (await db()).collection(c).doc(id);
-      const s = await ref.get();
-      if (!s.exists) return null;
-      await ref.update(strip(partial)); // top-level fields replaced wholesale (same as file adapter)
-      return { ...s.data(), ...partial };
+      // Read and write in parallel: one round trip instead of two. update()
+      // replaces top-level fields wholesale (same as the file adapter) and
+      // fails with NOT_FOUND (code 5) when the doc doesn't exist.
+      try {
+        const [s] = await Promise.all([ref.get(), ref.update(strip(partial))]);
+        return { ...(s.exists ? s.data() : {}), ...partial };
+      } catch (e) {
+        if (e?.code === 5 || /NOT_FOUND|No document to update/i.test(String(e?.message))) return null;
+        throw e;
+      }
     },
     async del(c, id) { await (await db()).collection(c).doc(id).delete(); },
     async find(c, where) {

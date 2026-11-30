@@ -35,6 +35,9 @@ export function rememberedWorkspaces() {
   try { return JSON.parse(localStorage.getItem('hpt_workspaces') || '[]'); } catch { return []; }
 }
 
+const newKey = () => (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+const deviceOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+
 /** A failure that means "server unreachable", not "server said no". */
 const isOfflineStatus = (s) => s === 502 || s === 503 || s === 504;
 
@@ -56,6 +59,10 @@ export function WorkspaceProvider({ wsId, children }) {
   const [error, setError] = useState(null);
   const [toasts, setToasts] = useState([]);
   const [isOnline, setIsOnline] = useState(true);
+  // Why we're not syncing: 'network' (device offline) or 'server' (slow/unreachable server)
+  const [offlineReason, setOfflineReason] = useState(null);
+  // Changes being sent right now, shown immediately (e.g. chat messages as "Sending…")
+  const [inflight, setInflight] = useState([]);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [outbox, setOutbox] = useState([]);
   const revRef = useRef(null);
@@ -83,6 +90,7 @@ export function WorkspaceProvider({ wsId, children }) {
       if (!res.ok) throw new Error(`status ${res.status}`);
       const data = await res.json();
       setIsOnline(true);
+      setOfflineReason(null);
       setLastSyncedAt(new Date().toISOString());
       if (data.unchanged) return;
       revRef.current = data.rev;
@@ -92,6 +100,7 @@ export function WorkspaceProvider({ wsId, children }) {
       kvSet(`snap:${wsId}`, { snap: data, at: new Date().toISOString() });
     } catch {
       setIsOnline(false);
+      setOfflineReason(deviceOffline() ? 'network' : 'server');
     }
   }, [wsId]);
 
@@ -106,11 +115,12 @@ export function WorkspaceProvider({ wsId, children }) {
         let res;
         try {
           res = await fetch(`/api/w/${wsId}/${job.path}`, {
-            method: job.method, headers: job.body ? { 'Content-Type': 'application/json' } : {},
+            method: job.method,
+            headers: { ...(job.body ? { 'Content-Type': 'application/json' } : {}), 'Idempotency-Key': job.key || job.id },
             body: job.body ? JSON.stringify(job.body) : undefined,
           });
-        } catch { setIsOnline(false); break; }
-        if (isOfflineStatus(res.status)) { setIsOnline(false); break; }
+        } catch { setIsOnline(false); setOfflineReason(deviceOffline() ? 'network' : 'server'); break; }
+        if (isOfflineStatus(res.status)) { setIsOnline(false); setOfflineReason('server'); break; }
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
           toast(`Couldn’t sync “${job.label}”: ${data.error || res.status}`, 'error');
@@ -154,7 +164,7 @@ export function WorkspaceProvider({ wsId, children }) {
     const now = () => { load(); flush(); };
     window.addEventListener('focus', now);
     window.addEventListener('online', now);
-    const off = () => setIsOnline(false);
+    const off = () => { setIsOnline(false); setOfflineReason('network'); };
     window.addEventListener('offline', off);
     return () => {
       clearTimeout(timer);
@@ -169,39 +179,52 @@ export function WorkspaceProvider({ wsId, children }) {
    * call resolves `{ queued: true }` (callers must not expect an id then).
    */
   const api = useCallback(async (method, path, body) => {
-    const queue = async () => {
+    // One key per change, reused on every retry, so the server never applies it twice.
+    const key = newKey();
+    const queue = async (reason) => {
       if (method === 'GET') throw new Error('Offline');
-      const job = { id: Math.random().toString(36).slice(2), method, path, body: body || null, at: new Date().toISOString(), label: describe(method, path, body) };
+      const job = { id: key, key, method, path, body: body || null, at: new Date().toISOString(), label: describe(method, path, body) };
       await saveOutbox([...outboxRef.current, job]);
       setIsOnline(false);
-      toast('Saved offline. It will sync when the server is back.');
+      setOfflineReason(reason);
+      toast(reason === 'network' ? 'Saved offline. It will sync when you’re back online.' : 'The server is slow to respond. Your change is saved and will retry automatically.');
       return { queued: true };
     };
     // Keep order: once something is queued, queue the rest behind it.
-    if (method !== 'GET' && outboxRef.current.length) return queue();
+    if (method !== 'GET' && outboxRef.current.length) return queue(deviceOffline() ? 'network' : 'server');
+    const job = method === 'GET' ? null : { id: key, method, path, body: body || null, at: new Date().toISOString() };
+    if (job) setInflight((l) => [...l, job]);
     let res;
     try {
       res = await fetch(`/api/w/${wsId}/${path}`, {
-        method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined,
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(job ? { 'Idempotency-Key': key } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
       });
     } catch {
-      return queue();
+      if (job) setInflight((l) => l.filter((x) => x.id !== key));
+      return queue(deviceOffline() ? 'network' : 'server');
     }
-    if (isOfflineStatus(res.status)) return queue();
+    if (isOfflineStatus(res.status)) {
+      if (job) setInflight((l) => l.filter((x) => x.id !== key));
+      return queue('server');
+    }
     let data = {};
     try { data = await res.json(); } catch { /* empty */ }
     if (!res.ok) {
+      if (job) setInflight((l) => l.filter((x) => x.id !== key));
       const msg = data.error || 'Request failed';
       toast(msg, 'error');
       throw new Error(msg);
     }
     await load(true);
+    if (job) setInflight((l) => l.filter((x) => x.id !== key));
     return data;
   }, [wsId, load, toast, saveOutbox]);
 
   const value = useMemo(() => {
     const base = {
-      wsId, snap, error, api, toast, reload: load, toasts, isOnline, lastSyncedAt, outbox, flush,
+      wsId, snap, error, api, toast, reload: load, toasts, isOnline, offlineReason, lastSyncedAt, outbox, inflight, flush,
     };
     if (!snap) return base;
     const memberById = Object.fromEntries(snap.members.map((m) => [m.id, m]));
@@ -211,7 +234,7 @@ export function WorkspaceProvider({ wsId, children }) {
     return {
       ...base, me: snap.me, isLead, memberById, hackById, projectById, actions: computeActions(snap, snap.me.id),
     };
-  }, [snap, error, api, toast, load, toasts, wsId, isOnline, lastSyncedAt, outbox, flush]);
+  }, [snap, error, api, toast, load, toasts, wsId, isOnline, offlineReason, lastSyncedAt, outbox, inflight, flush]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

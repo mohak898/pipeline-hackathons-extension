@@ -156,11 +156,14 @@ function Dates({ h }) {
   const { api } = useWorkspace();
   const [label, setLabel] = useState('');
   const [at, setAt] = useState('');
+  const [msErr, setMsErr] = useState('');
   const now = useNow();
   const all = hackathonDeadlines(h);
   async function addMilestone(e) {
     e.preventDefault();
-    if (!label || !at) return;
+    if (!label.trim()) { setMsErr('Give the milestone a name, e.g. “PPT round”.'); return; }
+    if (!at) { setMsErr('Pick the milestone’s date and time first.'); e.currentTarget.querySelector('input[type="datetime-local"]')?.focus(); return; }
+    setMsErr('');
     await api('PATCH', `hackathons/${h.id}`, { milestones: [...(h.milestones || []), { label, at: fromLocalInput(at) }] }).catch(() => {});
     setLabel(''); setAt('');
   }
@@ -187,8 +190,10 @@ function Dates({ h }) {
       <form onSubmit={addMilestone} className="flex flex-wrap gap-2 mt-2.5">
         <input className="input flex-1 min-w-[160px]" placeholder="Add milestone (e.g. PPT round)" value={label} onChange={(e) => setLabel(e.target.value)} />
         <input type="datetime-local" className="input w-auto" value={at} onChange={(e) => setAt(e.target.value)} aria-label="Milestone date" />
-        <button className="btn" disabled={!label || !at}><Icon name="plus" size={14} />Add</button>
+        <button className="btn" disabled={!label.trim()}><Icon name="plus" size={14} />Add</button>
       </form>
+      {msErr ? <p className="text-[12px] text-warn mt-1.5" role="alert">{msErr}</p>
+        : label && !at ? <p className="text-[12px] text-faint mt-1.5">Now pick a date and time, then Add.</p> : null}
     </section>
   );
 }

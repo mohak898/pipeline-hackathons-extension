@@ -54,9 +54,32 @@ const authed = (result, req, status = 200) => json(
   { 'Set-Cookie': sessionCookie(req, result.workspace.id, result.session) },
 );
 
+/**
+ * Idempotent writes: the dashboard sends `Idempotency-Key` with every change
+ * and re-sends the SAME key when it retries a change that timed out. If the
+ * first attempt actually succeeded, the stored answer is returned instead of
+ * applying the change twice (no duplicate messages or announcements).
+ */
+async function withIdempotency(req, segments, run) {
+  const key = req.headers.get('idempotency-key');
+  if (!key || segments[0] !== 'w' || !segments[1] || req.method === 'GET' || !/^[A-Za-z0-9_-]{8,64}$/.test(key)) return run();
+  const id = `${segments[1]}:${key}`;
+  const db = getDb();
+  const seen = await db.get('idempotency', id);
+  if (seen) return new Response(seen.body, { status: seen.status, headers: { 'Content-Type': 'application/json', 'Idempotent-Replay': 'true' } });
+  const res = await run();
+  if (res.status < 500) {
+    const body = await res.clone().text();
+    if (body.length < 200000) {
+      await db.put('idempotency', { id, workspaceId: segments[1], status: res.status, body, at: new Date().toISOString() });
+    }
+  }
+  return res;
+}
+
 export async function handle(req, segments) {
   try {
-    return await route(req, segments);
+    return await withIdempotency(req, segments, () => route(req, segments));
   } catch (e) {
     const isExt = segments[0] === 'ext';
     if (e instanceof HttpError) return json({ error: e.message }, e.status, isExt ? CORS : {});

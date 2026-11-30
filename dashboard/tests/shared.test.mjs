@@ -113,3 +113,12 @@ test('live-site report: dates from embedded framework JSON', () => {
   assert.equal(u.name, 'Code Clash');
   assert.ok(u.registrationDeadline && u.startTime);
 });
+
+test('live-site report 2: Unstop site title is never the hackathon name', () => {
+  const t = 'Unstop - Competitions, Quizzes, Hackathons, Scholarships and Internships for Students and Corporates';
+  assert.equal(usableName(t, 'https://unstop.com/hackathons/code-clash-iit-delhi-1234567'), null);
+  const d = extractHackathon(collectFromHtml(`<title>${t}</title><meta property="og:title" content="${t}">`, 'https://unstop.com/hackathons/code-clash-iit-delhi-1234567'));
+  assert.equal(d.name, 'Code Clash Iit Delhi');
+  // A real event that merely mentions a platform later in its name still works
+  assert.equal(usableName('BuildFest powered by Devfolio', 'https://buildfest.dev'), 'BuildFest powered by Devfolio');
+});

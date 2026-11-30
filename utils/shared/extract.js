@@ -149,6 +149,7 @@ const GENERIC_NAMES = new Set([
   'home', 'hackathons', 'hackathon', 'events', 'competitions', 'login', 'log in', 'sign in', 'sign up', 'register', 'page not found', '404',
   'just a moment', 'attention required', 'access denied', 'error', 'loading',
 ]);
+const SITE_PREFIX = /^(devfolio|devpost|unstop|dare2compete|mlh|major league hacking|hackerearth|hack2skill|dorahacks|ethglobal)\s*([|·:–—-]|$)/i;
 const SITE_SUFFIX = /\s+[|·–—-]\s+(devfolio|devpost|unstop|mlh|major league hacking|hackerearth|hack2skill|luma|dorahacks|ethglobal|dare2compete)(\b.*)?$/i;
 
 /** Bot-protection / challenge interstitials (Cloudflare & co). */
@@ -163,6 +164,8 @@ export function isChallengePage(title, text) {
 export function usableName(raw, url) {
   let v = clean(raw);
   if (!v) return null;
+  // "Unstop - Competitions, Quizzes, Hackathons…": the platform's own title, not the event's
+  if (SITE_PREFIX.test(v)) return null;
   v = v.replace(SITE_SUFFIX, '').trim();
   // "Name | Something" → keep the first part when the rest is a site/tagline
   const parts = v.split(/\s+[|·]\s+/);

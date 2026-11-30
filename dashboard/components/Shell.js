@@ -82,7 +82,7 @@ function Frame({ children }) {
           <Avatar member={snap.me} size={28} />
           <span className="min-w-0">
             <span className="block text-[13px] font-medium truncate">{snap.me.name}</span>
-            <span className="block text-[11.5px] text-faint capitalize">{snap.me.role === 'leader' ? 'Team lead' : snap.me.role}</span>
+            <span className="block text-[11.5px] text-faint">{{ leader: 'Team lead', admin: 'Co-lead', member: 'Member' }[snap.me.role] || snap.me.role}</span>
           </span>
         </div>
       </aside>
@@ -137,7 +137,8 @@ function useDesktopNotifications({ actions, wsId }) {
 
 /** Offline / pending-sync banner. Silent when everything is synced. */
 function SyncBanner() {
-  const { isOnline, outbox, lastSyncedAt, flush, snap } = useWorkspace();
+  const { isOnline, offlineReason, outbox, lastSyncedAt, flush, snap } = useWorkspace();
+  const isServer = offlineReason === 'server';
   if (isOnline && outbox.length === 0) return null;
   return (
     <div role="status" className={`border-b border-line px-4 sm:px-6 py-2.5 text-[13px] flex flex-wrap items-center gap-x-3 gap-y-1.5 ${isOnline ? 'bg-surface-2' : 'bg-[color-mix(in_srgb,var(--amber)_14%,var(--bg))]'}`}>
@@ -145,7 +146,7 @@ function SyncBanner() {
       <span className="flex-1 min-w-[200px]">
         {isOnline
           ? <><b>Syncing</b> {outbox.length} offline change{outbox.length > 1 ? 's' : ''}…</>
-          : <><b>Offline.</b> Showing your last synced copy{lastSyncedAt ? <> (<TimeAgo at={lastSyncedAt} />)</> : ''}. {outbox.length ? <>{outbox.length} change{outbox.length > 1 ? 's' : ''} waiting to sync.</> : 'Changes you make are saved and synced later.'}</>}
+          : <><b>{isServer ? 'Server is slow to respond.' : 'Offline.'}</b> {isServer ? 'Retrying automatically.' : <>Showing your last synced copy{lastSyncedAt ? <> (<TimeAgo at={lastSyncedAt} />)</> : ''}.</>} {outbox.length ? <>{outbox.length} change{outbox.length > 1 ? 's' : ''} waiting to sync.</> : 'Changes you make are saved and synced later.'}</>}
       </span>
       {outbox.length > 0 && <details className="text-[12px] text-muted"><summary className="cursor-pointer">What’s queued</summary><ul className="mt-1 list-disc pl-5">{outbox.slice(0, 8).map((j) => <li key={j.id}>{j.label}</li>)}</ul></details>}
       {isOnline ? null : <button className="btn btn-sm" onClick={() => flush()}>Retry now</button>}

@@ -17,6 +17,9 @@ export async function sendWebhook(webhookUrl, text) {
 
 export async function runReminders(nowMs = Date.now()) {
   const db = getDb();
+  // Housekeeping: idempotency keys only need to live a couple of days.
+  const cutoff = new Date(nowMs - 2 * 864e5).toISOString();
+  for (const k of await db.find('idempotency', {})) if (k.at < cutoff) await db.del('idempotency', k.id);
   const workspaces = await db.find('workspaces', {});
   const report = [];
   for (const ws of workspaces) {
